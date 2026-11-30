@@ -309,7 +309,13 @@ it('shows why an archive was refused instead of announcing it', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Confirm: archive' }))
 
   expect(await screen.findByText('This voice is in use.')).toBeTruthy()
-  expect(screen.queryByText(/Runs are blocked until you activate another voice\.$/)).toBeNull()
+  // The error renders before the archive transition commits, so the confirm
+  // panel (whose hint shares the success wording) can still be open here.
+  // Wait for it to close, then check the success message never appeared.
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: 'Confirm: archive' })).toBeNull(),
+  )
+  expect(screen.queryByText(/^Archived\./)).toBeNull()
 })
 
 it('shows why a delete was refused and keeps the draft in the editor', async () => {
