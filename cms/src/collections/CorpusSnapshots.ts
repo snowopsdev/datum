@@ -151,6 +151,7 @@ export const CorpusSnapshots: CollectionConfig = {
           name: 'article',
           type: 'relationship',
           relationTo: 'articles',
+          maxDepth: 0,
           required: true,
         },
         {

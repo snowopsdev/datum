@@ -11,6 +11,7 @@ import { mapWithConcurrency } from '../corpus/concurrency'
 
 import { completeJSONLogged } from '../llm'
 import type { StageContext } from '../stages'
+import { checkEvidenceRefs, normaliseEvidenceRef } from '../tenant'
 
 import {
   judgeBatches,
@@ -19,6 +20,7 @@ import {
   verifierBatches,
 } from './batching'
 import {
+  isVerifiableClaimType,
   parseJudgeReply,
   parseVerifierReply,
   type BaselineClaim,
@@ -84,14 +86,29 @@ const normalise = (text: string): string =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
 
+/** The shortest paraphrase (`claim.text`) that may be matched to a cited sentence. */
+const MIN_PARAPHRASE_CHARS = 40
+
+/** The shortest verbatim quote (`claim.excerpt`) that may be matched to a cited sentence. */
+const MIN_VERBATIM_CHARS = 20
+
+/** Either string contains the other, and both are long enough to mean something. */
+const overlaps = (a: string, b: string, min: number): boolean =>
+  a.length >= min && b.length >= min && (a.includes(b) || b.includes(a))
+
 /**
  * Which draft claims the workspace's own evidence bank already backs.
  *
  * A normalised substring match in either direction, because the writer's
  * sentence and the claim extractor's paraphrase of it are rarely identical:
  * the extractor drops subordinate clauses, so the claim is usually contained in
- * the cited sentence, and occasionally the reverse. Anything shorter than a
+ * the cited sentence, and occasionally the reverse. A paraphrase shorter than a
  * clause is ignored, since a short string is contained in almost everything.
+ *
+ * The claim's `excerpt` is compared too, with a shorter floor: it is quoted
+ * verbatim from the same draft the citation was, so a match on it says the claim
+ * came from the cited sentence rather than merely sharing words with it. Only
+ * an excerpt actually found in the draft counts.
  *
  * Deliberately conservative — a missed match costs a web verification the run
  * was going to pay for anyway, while a false match would mark an unrelated
@@ -107,17 +124,39 @@ export function firstPartyMatches(
       ref: citation.ref,
       text: normalise(citation.excerpt),
     }))
-    .filter((citation) => citation.text.length >= 40)
+    .filter((citation) => citation.text.length >= MIN_VERBATIM_CHARS)
   if (cited.length === 0) return matches
   for (const claim of draftClaims) {
     const text = normalise(claim.text)
-    if (text.length < 40) continue
+    const excerpt = claim.excerptFound ? normalise(claim.excerpt ?? '') : ''
     const hit = cited.find(
-      (citation) => citation.text.includes(text) || text.includes(citation.text),
+      (citation) =>
+        overlaps(citation.text, text, MIN_PARAPHRASE_CHARS) ||
+        overlaps(citation.text, excerpt, MIN_VERBATIM_CHARS),
     )
     if (hit) matches.set(claim.id, hit.ref)
   }
   return matches
+}
+
+/**
+ * The declared citations that still point at a usable bank entry. A ref the
+ * evidence check would report — expired, rejected, unfinished, or unknown —
+ * must not settle a claim as verified here either. Without a tenant (a bare
+ * unit-test context) the citations are taken as given.
+ */
+function usableCitations(
+  ctx: StageContext,
+  citations: { ref: string; excerpt: string }[],
+): { ref: string; excerpt: string }[] {
+  if (!ctx.tenant || citations.length === 0) return citations
+  const { ok } = checkEvidenceRefs(
+    citations.map((citation) => citation.ref),
+    ctx.tenant.evidenceBank,
+    { asOf: ctx.tenant.asOf, surface: 'web' },
+  )
+  const usable = new Set(ok)
+  return citations.filter((citation) => usable.has(normaliseEvidenceRef(citation.ref)))
 }
 
 /**
@@ -142,9 +181,15 @@ export async function runVerifier(
   firstParty: { ref: string; excerpt: string }[] = [],
 ): Promise<Map<string, VerificationOutcome>> {
   const outcomes = new Map<string, VerificationOutcome>()
-  const backed = firstPartyMatches(draftClaims, firstParty)
+  const byId = new Map(draftClaims.map((claim) => [claim.id, claim]))
+  // Only a checkable claim can be settled as verified: an opinion or a
+  // recommendation next to a cited sentence is still an opinion.
+  const backed = firstPartyMatches(
+    draftClaims.filter((claim) => isVerifiableClaimType(claim.type)),
+    usableCitations(ctx, firstParty),
+  )
   for (const [claimId, ref] of backed) {
-    const claim = draftClaims.find((row) => row.id === claimId)
+    const claim = byId.get(claimId)
     if (claim) outcomes.set(claimId, firstPartyOutcome(ref, claim.text))
   }
   const candidates = draftClaims
@@ -154,7 +199,6 @@ export async function runVerifier(
       novelty: judged.get(claim.id)?.novelty ?? 0,
     }))
   const selected = pickForVerification(candidates, policy)
-  const byId = new Map(draftClaims.map((claim) => [claim.id, claim]))
 
   const batches = await mapWithConcurrency(verifierBatches(selected), 3, async (batch) => {
     const result = await completeJSONLogged(ctx, 'evidenceVerification', articleId, {

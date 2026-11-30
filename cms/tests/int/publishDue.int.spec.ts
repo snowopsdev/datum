@@ -97,6 +97,58 @@ describe('publish-due task', () => {
     expect(await runTask()).not.toContain(due.id)
   })
 
+  // The batch query must not stop at Payload's default page of 10.
+  it('publishes every due article in one tick, not just the first ten', async () => {
+    const due = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        makeArticle({
+          status: 'approved',
+          publishAt: new Date(Date.now() - (i + 1) * 60_000).toISOString(),
+        }),
+      ),
+    )
+    const published = await runTask()
+    for (const article of due) expect(published).toContain(article.id)
+  })
+
+  // A schedule only means something on an approved, unarchived piece. Left on
+  // anything else it would fire the moment the piece is approved again.
+  it('clears publishAt when a write moves the article off approved or archives it', async () => {
+    const later = new Date(Date.now() + 60 * 60_000).toISOString()
+    const sentBack = await makeArticle({ status: 'approved', publishAt: later })
+    const moved = await payload.update({
+      collection: 'articles',
+      id: sentBack.id,
+      overrideAccess: true,
+      data: { status: 'needs_revision' },
+    })
+    expect(moved.publishAt).toBeNull()
+
+    const shelved = await makeArticle({ status: 'approved', publishAt: later })
+    const archived = await payload.update({
+      collection: 'articles',
+      id: shelved.id,
+      overrideAccess: true,
+      data: { archived: true },
+    })
+    expect(archived.publishAt).toBeNull()
+
+    const kept = await makeArticle({ status: 'approved', publishAt: later })
+    const edited = await payload.update({
+      collection: 'articles',
+      id: kept.id,
+      overrideAccess: true,
+      data: { reviewNotes: 'still scheduled' },
+    })
+    expect(edited.publishAt).toBe(later)
+    await payload.update({
+      collection: 'articles',
+      id: kept.id,
+      overrideAccess: true,
+      data: { archived: true },
+    })
+  })
+
   // A publish from the raw document view or the API carries no `publishedAt`.
   it('stamps publishedAt on any transition into published, and only then', async () => {
     const article = await makeArticle({ status: 'approved' })

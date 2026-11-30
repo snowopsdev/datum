@@ -92,16 +92,32 @@ function exclusionWords(row: string, vocabulary: Set<string>, seed: Set<string>)
  * exactly what a home barista searches for.
  */
 export function notOurUserMatch(keyword: string, icps: IcpContent[], seed = ''): string | null {
+  return matchExclusion(keyword, exclusionRows(icps, seed))
+}
+
+type ExclusionRow = { row: string; words: Set<string> }
+
+/**
+ * Every "Not our user" row with its distinguishing words, computed once per
+ * batch: the vocabulary and the seed are the same for every candidate, so
+ * re-deriving them per keyword only repeated the work.
+ */
+function exclusionRows(icps: IcpContent[], seed: string): ExclusionRow[] {
   const vocabulary = audienceVocabulary(icps)
   const seedWords = distinctiveStems(seed)
-  const words = new Set(tokens(keyword).map(stem))
-  for (const icp of icps) {
-    for (const row of icp.notOurUser) {
-      const excluded = exclusionWords(row, vocabulary, seedWords)
-      if (excluded.size === 0) continue
-      const hits = [...excluded].filter((word) => words.has(word)).length
-      if (hits >= Math.min(2, excluded.size)) return row
-    }
+  return icps.flatMap((icp) =>
+    icp.notOurUser.map((row) => ({ row, words: exclusionWords(row, vocabulary, seedWords) })),
+  )
+}
+
+const keywordStems = (keyword: string): Set<string> => new Set(tokens(keyword).map(stem))
+
+function matchExclusion(keyword: string, rows: ExclusionRow[]): string | null {
+  const words = keywordStems(keyword)
+  for (const { row, words: excluded } of rows) {
+    if (excluded.size === 0) continue
+    const hits = [...excluded].filter((word) => words.has(word)).length
+    if (hits >= Math.min(2, excluded.size)) return row
   }
   return null
 }
@@ -140,8 +156,9 @@ export function parseTopicRelevance(
       replies.set(key(row.keyword), row)
     }
   }
+  const exclusions = exclusionRows(icps, seed)
   return candidates.map((candidate) => {
-    const excluded = notOurUserMatch(candidate.keyword, icps, seed)
+    const excluded = matchExclusion(candidate.keyword, exclusions)
     if (excluded) return excludedVerdict(candidate.keyword, excluded)
     const row = replies.get(key(candidate.keyword))
     const audience =
@@ -216,8 +233,9 @@ export function cachedTopicRelevance(
     })
   }
   const verdicts: TopicRelevance[] = []
+  const exclusions = exclusionRows(icps, seed)
   for (const candidate of candidates) {
-    const excluded = notOurUserMatch(candidate.keyword, icps, seed)
+    const excluded = matchExclusion(candidate.keyword, exclusions)
     if (excluded) {
       verdicts.push(excludedVerdict(candidate.keyword, excluded))
       continue
@@ -244,23 +262,24 @@ export function mockTopicRelevance(
   icps: IcpContent[],
   seed = '',
 ): TopicRelevance[] {
-  const vocabulary = audienceVocabulary(icps)
-  const seedWords = distinctiveStems(seed)
+  const exclusions = exclusionRows(icps, seed)
+  const audienceWords = icps.map((audience) => ({
+    audience,
+    words: distinctiveStems([audience.who, ...audience.pains.map((p) => p.statement)].join(' ')),
+  }))
   return parseTopicRelevance(
     {
       candidates: candidates.map((candidate) => {
-        const words = new Set(tokens(candidate.keyword).map(stem))
-        const fenced = icps
-          .flatMap((icp) => icp.notOurUser)
-          .find((row) => [...exclusionWords(row, vocabulary, seedWords)].some((w) => words.has(w)))
+        const words = keywordStems(candidate.keyword)
+        const fenced = exclusions.find(({ words: excluded }) =>
+          [...excluded].some((w) => words.has(w)),
+        )?.row
         if (fenced) {
           return { keyword: candidate.keyword, fit: 'off', audience: null, reason: `Looks aimed at: ${fenced}` }
         }
-        const icp = icps.find((audience) =>
-          [...distinctiveStems([audience.who, ...audience.pains.map((p) => p.statement)].join(' '))].some(
-            (word) => words.has(word),
-          ),
-        )
+        const icp = audienceWords.find(({ words: described }) =>
+          [...described].some((word) => words.has(word)),
+        )?.audience
         return {
           keyword: candidate.keyword,
           fit: icp ? 'strong' : 'partial',
@@ -284,10 +303,28 @@ export function rankByFit<T extends { fit?: TopicFit; opportunity: number }>(can
 }
 
 /**
+ * The positioning block the scoring prompt sends: category and pillars only.
+ * The rest is how the company describes itself, which says nothing about
+ * whether a search belongs to its audience.
+ */
+function promptPositioning(positioning: PositioningContent | null): string {
+  return positioningToPrompt(
+    positioning
+      ? {
+          ...emptyPositioningContent(),
+          category: positioning.category,
+          pillars: positioning.pillars,
+        }
+      : null,
+  )
+}
+
+/**
  * What a cached verdict was scored against. Built from the same rendered blocks
- * the scoring prompt sends — the workspace, every audience, the positioning —
- * which are deterministic by design, so any edit the scorer would see moves it
- * and a re-save of unchanged content does not.
+ * the scoring prompt sends — the workspace, every audience, and the slice of
+ * positioning the prompt carries — which are deterministic by design, so any
+ * edit the scorer would see moves it, and neither a re-save of unchanged
+ * content nor an edit to positioning the prompt never sends does.
  */
 export function relevanceFingerprint(
   icps: IcpContent[],
@@ -298,18 +335,14 @@ export function relevanceFingerprint(
     .update(
       JSON.stringify([
         icps.map((icp) => [icp.id, icpToPrompt(icp)]),
-        positioningToPrompt(positioning),
+        promptPositioning(positioning),
         workspaceProfileToPrompt(profile),
       ]),
     )
     .digest('hex')
 }
 
-/**
- * The scoring prompt. Positioning is cut to its category and pillars: the
- * rest is how the company describes itself, which says nothing about whether
- * a search belongs to its audience.
- */
+/** The scoring prompt. Positioning is cut to its category and pillars (`promptPositioning`). */
 export function buildTopicRelevancePrompt(input: {
   icps: IcpContent[]
   positioning: PositioningContent | null
@@ -322,15 +355,7 @@ export function buildTopicRelevancePrompt(input: {
     user: [
       workspaceProfileToPrompt(input.profile),
       ...input.icps.map((icp) => icpToPrompt(icp)),
-      positioningToPrompt(
-        input.positioning
-          ? {
-              ...emptyPositioningContent(),
-              category: input.positioning.category,
-              pillars: input.positioning.pillars,
-            }
-          : null,
-      ),
+      promptPositioning(input.positioning),
       `# Candidates\n${input.candidates.map((c) => `- ${c.keyword} (volume: ${c.volume ?? 0})`).join('\n')}`,
     ]
       .filter(Boolean)

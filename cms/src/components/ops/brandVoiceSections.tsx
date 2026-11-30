@@ -25,7 +25,7 @@ export type SectionProps = {
  * file, on the same `Field`/`RowsEditor` primitives as the other setup assets.
  */
 
-export function EssenceSection({ content, onChange, disabled }: SectionProps) {
+function EssenceSection({ content, onChange, disabled }: SectionProps) {
   const patch = (essence: Partial<BrandVoiceContent['essence']>) =>
     onChange({ ...content, essence: { ...content.essence, ...essence } })
   return (
@@ -59,7 +59,7 @@ export function EssenceSection({ content, onChange, disabled }: SectionProps) {
   )
 }
 
-export function ValuesSection({ content, onChange, disabled }: SectionProps) {
+function ValuesSection({ content, onChange, disabled }: SectionProps) {
   return (
     <RowsEditor
       id="bv-values"
@@ -94,7 +94,7 @@ export function ValuesSection({ content, onChange, disabled }: SectionProps) {
   )
 }
 
-export function AudienceSection({ content, onChange, disabled }: SectionProps) {
+function AudienceSection({ content, onChange, disabled }: SectionProps) {
   const patch = (audience: Partial<BrandVoiceContent['audience']>) =>
     onChange({ ...content, audience: { ...content.audience, ...audience } })
   return (
@@ -152,7 +152,7 @@ export function AudienceSection({ content, onChange, disabled }: SectionProps) {
   )
 }
 
-export function PersonaSection({ content, onChange, disabled }: SectionProps) {
+function PersonaSection({ content, onChange, disabled }: SectionProps) {
   return (
     <Field
       id="bv-persona"
@@ -166,7 +166,7 @@ export function PersonaSection({ content, onChange, disabled }: SectionProps) {
   )
 }
 
-export function AdjectivesSection({ content, onChange, disabled }: SectionProps) {
+function AdjectivesSection({ content, onChange, disabled }: SectionProps) {
   return (
     <>
       <RowsEditor
@@ -226,7 +226,7 @@ export function AdjectivesSection({ content, onChange, disabled }: SectionProps)
   )
 }
 
-export function NotTraitsSection({ content, onChange, disabled }: SectionProps) {
+function NotTraitsSection({ content, onChange, disabled }: SectionProps) {
   return (
     <RowsEditor
       id="bv-notTraits"
@@ -260,7 +260,7 @@ export function NotTraitsSection({ content, onChange, disabled }: SectionProps) 
   )
 }
 
-export function ToneSection({ content, onChange, disabled }: SectionProps) {
+function ToneSection({ content, onChange, disabled }: SectionProps) {
   return (
     <div className="datum-ops__sliders">
       {TONE_DIALS.map((dial) => {
@@ -297,7 +297,7 @@ export function ToneSection({ content, onChange, disabled }: SectionProps) {
   )
 }
 
-export function WordsSection({ content, onChange, disabled }: SectionProps) {
+function WordsSection({ content, onChange, disabled }: SectionProps) {
   return (
     <>
       <h3 className="datum-ops__section-title">Words we love</h3>
@@ -372,7 +372,7 @@ export function WordsSection({ content, onChange, disabled }: SectionProps) {
   )
 }
 
-export function SamplesSection({ content, onChange, disabled }: SectionProps) {
+function SamplesSection({ content, onChange, disabled }: SectionProps) {
   return (
     <RowsEditor
       id="bv-samples"

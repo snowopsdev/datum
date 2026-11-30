@@ -3,6 +3,7 @@ import type { Payload } from 'payload'
 import { CmsLlmError, cmsMockMode, completeJsonCms, logCmsCost } from './cmsLlm'
 import { buildTopicRelevancePrompt, mockTopicRelevance, parseTopicRelevance, type RelevanceCandidate } from './tenant/topicRelevance'
 import type { loadTenantContextCms } from './loadTenantContextCms'
+import type { CostLog } from '../payload-types'
 export async function scoreTopicRelevance(payload:Payload, candidates:RelevanceCandidate[], tenant:Awaited<ReturnType<typeof loadTenantContextCms>>, seed:string, model:string) {
   const runId=`topic-relevance:${randomUUID()}`
   const request=buildTopicRelevancePrompt({...tenant,candidates})
@@ -17,6 +18,6 @@ export async function scoreTopicRelevance(payload:Payload, candidates:RelevanceC
     if (e instanceof CmsLlmError) await logCmsCost(payload,{runId,stage:'topicRelevance',...e.billed,request,response:{error:'reply unusable'}})
     throw e
   }
-  await logCmsCost(payload,{runId,stage:'topicRelevance',...result,request,response:JSON.parse(JSON.stringify(result.json))})
+  await logCmsCost(payload,{runId,stage:'topicRelevance',...result,request,response:result.json as CostLog['response']})
   return parseTopicRelevance(result.json,candidates,tenant.icps,seed)
 }

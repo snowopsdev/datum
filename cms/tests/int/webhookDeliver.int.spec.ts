@@ -38,6 +38,10 @@ describe('webhook delivery task', () => {
       const chunks: Buffer[] = []
       req.on('data', (chunk) => chunks.push(chunk))
       req.on('end', () => {
+        if (req.url === '/moved') {
+          res.writeHead(302, { location: '/hook' }).end()
+          return
+        }
         received.push({ headers: req.headers, rawBody: Buffer.concat(chunks).toString('utf8') })
         res.writeHead(200).end('ok')
       })
@@ -90,16 +94,31 @@ describe('webhook delivery task', () => {
     expect(received).toHaveLength(before)
   })
 
+  it('treats a redirect as a failed delivery rather than following it', async () => {
+    // Following it would resend the signed POST somewhere nobody configured.
+    await payload.updateGlobal({
+      slug: 'webhook-settings',
+      overrideAccess: true,
+      data: { enabled: true, url: url.replace(/\/hook$/, '/moved'), secret: 'test-secret' },
+    })
+    const before = received.length
+    await expect(runTask('article.status_changed', { articleId: 4 })).rejects.toThrow(
+      /answered 302/,
+    )
+    expect(received).toHaveLength(before)
+  })
+
   it('throws (so the queue retries) when the endpoint is down', async () => {
     server.closeAllConnections?.()
     await payload.updateGlobal({
       slug: 'webhook-settings',
       overrideAccess: true,
-      // Port 9 (discard) refuses connections on loopback without a listener.
+      // Port 9 (discard) is one fetch refuses outright ("bad port").
       data: { enabled: true, url: 'http://127.0.0.1:9/hook', secret: 'test-secret' },
     })
+    // fetch says only "fetch failed"; the cause is the part an operator needs.
     await expect(runTask('article.status_changed', { articleId: 3 })).rejects.toThrow(
-      /webhook delivery/,
+      /webhook delivery .*: fetch failed: \S/,
     )
   })
 })
@@ -127,6 +146,15 @@ describe('redactDeliveryError', () => {
     const out = redactDeliveryError(`bad shh ${'x'.repeat(400)}`, 'https://a.example/h', 'shh')
     expect(out.startsWith('bad [redacted] ')).toBe(true)
     expect(out).toHaveLength(300)
+  })
+
+  it('leaves the message whole when the url or secret is empty', () => {
+    // An empty string matches between every character and would shred it.
+    expect(redactDeliveryError('connect ECONNREFUSED', '', '')).toBe('connect ECONNREFUSED')
+    expect(redactDeliveryError('bad shh', '', 'shh')).toBe('bad [redacted]')
+    expect(redactDeliveryError('to https://a.example/h', 'https://a.example/h', '')).toBe(
+      'to [webhook url]',
+    )
   })
 })
 

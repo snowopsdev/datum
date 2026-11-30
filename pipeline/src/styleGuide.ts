@@ -8,7 +8,7 @@ export interface StyleGuide {
   bannedPhrases: string[]
 }
 
-export function parseBannedPhrases(markdown: string): string[] {
+function parseBannedPhrases(markdown: string): string[] {
   const lines = markdown.split('\n')
   const start = lines.findIndex((l) => /^##\s+Banned phrases\s*$/i.test(l.trim()))
   if (start === -1) return []

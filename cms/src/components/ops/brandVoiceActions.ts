@@ -85,6 +85,17 @@ export async function saveBrandVoiceDraftAction(
   })
 }
 
+/**
+ * Which voice is active is a workspace readiness gate, so the setup hub, the
+ * dashboard and New content all change with it, not only this screen.
+ */
+function revalidateVoiceReadiness() {
+  revalidatePath(VIEW_PATH)
+  revalidatePath('/admin/ops/setup')
+  revalidatePath('/admin')
+  revalidatePath('/admin/ops/new')
+}
+
 export async function activateBrandVoiceAction(
   id: number,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -101,7 +112,7 @@ export async function activateBrandVoiceAction(
   } catch (e) {
     return { ok: false, error: errorMessage(e, 'Activation failed') }
   }
-  revalidatePath(VIEW_PATH)
+  revalidateVoiceReadiness()
   return { ok: true }
 }
 
@@ -116,7 +127,7 @@ export async function archiveBrandVoiceAction(id: number): Promise<ActionResult>
       user,
       overrideAccess: false,
     })
-    revalidatePath(VIEW_PATH)
+    revalidateVoiceReadiness()
     return {}
   })
 }

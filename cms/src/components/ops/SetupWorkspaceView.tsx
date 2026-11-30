@@ -56,7 +56,12 @@ export async function SetupWorkspaceView(props: AdminViewServerProps) {
           competitors={(doc.competitors ?? []).flatMap((row) =>
             row ? [{ domain: row.domain ?? '', name: row.name ?? '' }] : [],
           )}
-          sitePages={resolved.sitePages}
+          sitePages={resolved.sitePages.map((page) => ({
+            url: page.url,
+            title: page.title,
+            charCount: page.text.length,
+          }))}
+          sitePagesFetchedAt={doc.sitePagesFetchedAt ?? null}
           sitePagesFetchedLabel={
             doc.sitePagesFetchedAt ? formatAuditTimestamp(doc.sitePagesFetchedAt) : null
           }

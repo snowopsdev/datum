@@ -58,13 +58,14 @@ From the **repo root**:
 ```bash
 npm run typecheck   # cms + pipeline
 npm run lint        # cms ESLint
-npm test            # pipeline unit tests + cms integration tests
+npm test            # pipeline tests + cms unit + cms integration tests
 ```
 
 Workspace-specific:
 
 ```bash
 # CMS
+npm run test:unit --workspace cms
 npm run test:int --workspace cms
 npm run test:e2e --workspace cms   # starts its own dev server; see below for an existing one
 npm run generate:types --workspace cms

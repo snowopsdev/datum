@@ -62,9 +62,7 @@ it('names every setup blocker above the cards and refuses to create while one st
   fireEvent.click(screen.getAllByRole('radio')[0])
   fireEvent.click(screen.getByRole('tab', { name: 'I know the keyword' }))
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'espresso descaling' } })
-  expect((screen.getByRole('button', { name: /^Create/ }) as HTMLButtonElement).disabled).toBe(
-    true,
-  )
+  expect((screen.getByRole('button', { name: /^Create/ }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 it('names the missing template too, so the notice is never a dead end', () => {
@@ -78,9 +76,9 @@ it('names the missing template too, so the notice is never a dead end', () => {
     }),
   )
 
-  expect(
-    screen.getByRole('link', { name: 'Add a content template' }).getAttribute('href'),
-  ).toBe('/admin/ops/templates')
+  expect(screen.getByRole('link', { name: 'Add a content template' }).getAttribute('href')).toBe(
+    '/admin/ops/templates',
+  )
 })
 
 /**
@@ -130,7 +128,35 @@ it('creates as usual, and hands the gap form the card already chosen, when setup
     false,
   )
 
-  expect(runFormProps).toHaveBeenLastCalledWith(
-    expect.objectContaining({ selectedTemplateId: 2 }),
+  expect(runFormProps).toHaveBeenLastCalledWith(expect.objectContaining({ selectedTemplateId: 2 }))
+})
+
+it('offers one template tab stop and selects adjacent templates with arrow keys', () => {
+  render(
+    React.createElement(NewContentFlow, {
+      templates: [...templates, { id: 3, name: 'Comparison', intent: null, requiredSections: 4 }],
+      mode: 'mock' as const,
+      pipelineReady: true,
+      runActive: false,
+      blockers: [],
+    }),
   )
+  const radios = screen.getAllByRole('radio')
+  expect(radios.map((radio) => radio.tabIndex)).toEqual([0, -1, -1])
+  radios[0].focus()
+  fireEvent.keyDown(radios[0], { key: 'ArrowRight' })
+  expect(document.activeElement).toBe(radios[1])
+  expect(radios[1].getAttribute('aria-checked')).toBe('true')
+  expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1])
+  fireEvent.keyDown(radios[1], { key: 'ArrowDown' })
+  expect(document.activeElement).toBe(radios[2])
+  fireEvent.keyDown(radios[2], { key: 'ArrowRight' })
+  expect(document.activeElement).toBe(radios[0])
+  fireEvent.keyDown(radios[0], { key: 'ArrowLeft' })
+  expect(document.activeElement).toBe(radios[2])
+  fireEvent.keyDown(radios[2], { key: 'Home' })
+  expect(document.activeElement).toBe(radios[0])
+  fireEvent.keyDown(radios[0], { key: 'End' })
+  expect(document.activeElement).toBe(radios[2])
+  expect(radios[2].getAttribute('aria-checked')).toBe('true')
 })

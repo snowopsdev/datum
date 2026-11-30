@@ -38,6 +38,7 @@ export const InformationGainRuns: CollectionConfig = {
       name: 'article',
       type: 'relationship',
       relationTo: 'articles',
+      maxDepth: 0,
       required: true,
       index: true,
     },

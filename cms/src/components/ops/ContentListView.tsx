@@ -7,7 +7,7 @@ import React from 'react'
 
 import { modeFromEnv } from '../../lib/workspaceReadiness'
 import { loadContentPage } from './contentListData'
-import { latestRunAction } from './boardActions'
+import { loadLatestRun } from './latestRun'
 import { ContentList } from './ContentList'
 
 export async function ContentListView(props: AdminViewServerProps) {
@@ -20,7 +20,9 @@ export async function ContentListView(props: AdminViewServerProps) {
 
   const [content, latestRun, suggestions] = await Promise.all([
     loadContentPage(req, searchParams as Record<string, string | string[] | undefined>),
-    latestRunAction().catch(() => null),
+    // The loader, not `latestRunAction`: this page already has its request and
+    // user, so the action's own auth round trip would be repeated work.
+    loadLatestRun(req.payload, req.user).catch(() => null),
     req.payload.count({
       collection: 'setup-suggestions',
       where: { status: { equals: 'open' } },

@@ -12,7 +12,6 @@ import {
 export type { HeadingInfo }
 
 export type RichText = NonNullable<Article['body']>
-export type RichTextNode = RichText['root']['children'][number]
 
 /** Markdown (headings, lists, quotes, bold/italic/code, links) -> Lexical. */
 export function markdownToLexical(markdown: string): RichText {

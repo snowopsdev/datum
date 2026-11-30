@@ -6,9 +6,8 @@ import type { Payload, TypedUser } from 'payload'
 import { isRunnableStatus } from '../components/ops/articleStatus'
 import type { Article } from '../payload-types'
 
-import { activeRunIdForArticles } from './activeRuns'
-import { ArticleInActiveRunError, createPipelineRun } from './createPipelineRun'
-import type { WorkspaceReadiness } from './workspaceReadiness'
+import { createPipelineRun } from './createPipelineRun'
+import { runReadinessRefusal, type WorkspaceReadiness } from './workspaceReadiness'
 
 /**
  * Its own copy, because this module deliberately does not import from
@@ -40,12 +39,8 @@ export function gateRunReadiness(
   readiness: WorkspaceReadiness,
   confirmLiveCost?: boolean,
 ): string | null {
-  if (!readiness.runtime.ready) {
-    return `Configure the required environment variables: ${readiness.runtime.blockers.join(', ')}.`
-  }
-  if (!readiness.governance.ready) {
-    return `Finish setup before running the pipeline: ${readiness.governance.problems.join('; ')}.`
-  }
+  const refusal = runReadinessRefusal(readiness)
+  if (refusal) return refusal
   if (readiness.mode === 'live' && confirmLiveCost !== true) {
     return 'Confirm the live provider cost before starting this run.'
   }
@@ -107,14 +102,10 @@ export async function queueRunForArticles(
   }
 
   // `selected` runs queue behind one another, which is right for different
-  // articles but would run the same article twice. The review page hides its
-  // run controls on this same fact; this is the refusal behind them.
-  const activeRunId = await activeRunIdForArticles(
-    payload,
-    user,
-    docs.map((doc) => doc.id),
-  )
-  if (activeRunId) throw new ArticleInActiveRunError(activeRunId, docs.length)
+  // articles but would run the same article twice. `createPipelineRun` checks
+  // that under its creation lock and throws `ArticleInActiveRunError`, the
+  // refusal behind the review page hiding its run controls; an unlocked check
+  // here as well would only race it.
 
   // The run row needs one template for its own record; each article is still
   // written against its own, so a mixed selection runs correctly either way.

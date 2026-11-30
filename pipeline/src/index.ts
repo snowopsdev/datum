@@ -169,7 +169,9 @@ async function runCommand(
       completedAt: new Date().toISOString(),
     })
       .catch(() => false)
-      .then(() => exitAfterFlush(130))
+      // The shell convention, 128 + the signal number, so a supervisor can
+      // tell a stop it asked for (SIGTERM) from a Ctrl-C.
+      .then(() => exitAfterFlush(signal === 'SIGTERM' ? 143 : 130))
   }
   process.once('SIGINT', interrupt)
   process.once('SIGTERM', interrupt)
@@ -265,7 +267,7 @@ async function main(): Promise<number> {
 }
 
 /**
- * Exit once stdout has actually gone out.
+ * Exit once stdout and stderr have actually gone out.
  *
  * Node writes to a pipe asynchronously, so `process.exit()` on its own discards
  * whatever is still buffered — which silently truncated `pipeline:report` any
@@ -280,9 +282,13 @@ async function exitAfterFlush(code: number): Promise<never> {
   // `write()`'s return value instead would not work: an empty chunk leaves the
   // buffer under its high-water mark, so it answers `true` with data still
   // pending and 'drain' never fires.
-  await new Promise<void>((resolve) => {
-    process.stdout.write('', () => resolve())
-  })
+  // stderr too: an interrupted run's last word is on it, and when it is a pipe
+  // it is just as asynchronous.
+  await Promise.all(
+    [process.stdout, process.stderr].map(
+      (stream) => new Promise<void>((resolve) => stream.write('', () => resolve())),
+    ),
+  )
   process.exit(code)
 }
 

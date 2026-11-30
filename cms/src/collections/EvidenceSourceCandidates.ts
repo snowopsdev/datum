@@ -1,7 +1,7 @@
 import type { CollectionConfig } from 'payload'
-import { APIError } from 'payload'
 
-import { CANDIDATE_CLASSES, normaliseDomain } from '../lib/informationGain'
+import { CANDIDATE_CLASSES } from '../lib/informationGain'
+import { normaliseDomainField } from '../lib/collectionHooks'
 
 /**
  * Domains the information-gain stage ran into that nobody has rated yet.
@@ -35,18 +35,7 @@ export const EvidenceSourceCandidates: CollectionConfig = {
     delete: () => false,
   },
   hooks: {
-    beforeValidate: [
-      ({ data }) => {
-        if (typeof data?.domain === 'string') {
-          const d = normaliseDomain(data.domain)
-          // APIError, not Error: matches EvidenceSources, so a bad row surfaces
-          // as a field validation message rather than a 500.
-          if (!d) throw new APIError('domain is required', 400)
-          data.domain = d
-        }
-        return data
-      },
-    ],
+    beforeValidate: [normaliseDomainField],
   },
   timestamps: true,
   fields: [

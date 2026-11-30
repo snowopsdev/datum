@@ -32,7 +32,7 @@ const readiness = (overrides: Record<string, unknown> = {}) =>
 
 const { revalidatePath } = await import('next/cache')
 const { gateRunReadiness, queueRunForArticles } = await import('@/lib/queueRunForArticles')
-const { ActivePipelineRunError } = await import('@/lib/createPipelineRun')
+const { ActivePipelineRunError, ArticleInActiveRunError } = await import('@/lib/createPipelineRun')
 
 const find = vi.fn()
 const payload = { find } as never
@@ -123,8 +123,10 @@ describe('queueRunForArticles', () => {
     expect(createPipelineRunMock).not.toHaveBeenCalled()
   })
 
-  it('refuses an article an active run already carries, so it cannot be run twice', async () => {
-    find.mockResolvedValue({ docs: [{ runId: 'busy-run' }] })
+  it('passes on the refusal createPipelineRun makes under its lock for an article already in a run', async () => {
+    // The overlap check lives only in `createPipelineRun`, under the creation
+    // lock; an unlocked pre-check here would race it.
+    createPipelineRunMock.mockRejectedValue(new ArticleInActiveRunError('busy-run', 2))
     const articles = [
       { id: 1, status: 'drafted', template: 3 },
       { id: 2, status: 'drafted', template: 3 },
@@ -132,19 +134,12 @@ describe('queueRunForArticles', () => {
     await expect(queueRunForArticles(payload, user, articles, readiness())).rejects.toThrow(
       'Some of those articles are already in run busy-run.',
     )
-    expect(find).toHaveBeenCalledWith(
-      expect.objectContaining({
-        collection: 'pipeline-runs',
-        where: {
-          and: [{ status: { in: ['queued', 'running'] } }, { articles: { in: [1, 2] } }],
-        },
-      }),
-    )
-    expect(createPipelineRunMock).not.toHaveBeenCalled()
+    expect(find).not.toHaveBeenCalled()
+    expect(revalidatePath).not.toHaveBeenCalled()
   })
 
   it('raises the refusal as an active-run error so callers that tolerate one still do', async () => {
-    find.mockResolvedValue({ docs: [{ runId: 'busy-run' }] })
+    createPipelineRunMock.mockRejectedValue(new ArticleInActiveRunError('busy-run', 1))
     await expect(
       queueRunForArticles(
         payload,

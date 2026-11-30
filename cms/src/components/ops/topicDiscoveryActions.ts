@@ -142,6 +142,7 @@ export async function discoverTopicsAction(
       pagination: false,
       depth: 0,
       limit: 500,
+      select: { keyword: true, archived: true },
     })
     const taken = new Set(docs.map((d) => d.keyword?.toLowerCase()).filter(Boolean))
     // An archived article still owns its keyword, so the row stays unpickable —
@@ -179,7 +180,10 @@ export async function recentSearchesAction(limit = 6): Promise<RecentSearch[]> {
       collection: 'topic-searches',
       sort: '-fetchedAt',
       limit,
+      pagination: false,
       depth: 0,
+      // The cached results are the bulk of each row, and none is shown here.
+      select: { seed: true, fetchedAt: true, resultCount: true },
     })
     return docs.map((d) => ({
       seed: d.seed,
@@ -232,6 +236,7 @@ export async function createTopicsAction(input: {
       pagination: false,
       depth: 0,
       limit: 500,
+      select: { keyword: true, archived: true },
     })
     const taken = new Set(existing.map((d) => d.keyword?.toLowerCase()).filter(Boolean))
     const free = wanted.filter((k) => !taken.has(k.toLowerCase()))

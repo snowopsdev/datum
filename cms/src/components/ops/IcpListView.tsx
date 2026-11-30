@@ -24,6 +24,8 @@ export async function IcpListView(props: AdminViewServerProps) {
 
   const { docs } = await req.payload.find({
     collection: 'icps',
+    // What a row shows: the name, its state, and the one-line audience.
+    select: { name: true, status: true, primary: true, updatedAt: true, who: true, pains: true },
     depth: 0,
     limit: 200,
     pagination: false,

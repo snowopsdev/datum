@@ -1,6 +1,6 @@
 import type { Article, Template } from '../../../cms/src/payload-types'
 
-import { extractHeadings, lexicalToPlainText, type RichText } from '../richtext'
+import { extractHeadings, type HeadingInfo, lexicalToPlainText, type RichText } from '../richtext'
 import type { StyleGuide } from '../styleGuide'
 
 export type HeadingProblem = 'multiple_h1' | 'skipped_level' | 'missing_section'
@@ -10,7 +10,7 @@ export type Violation =
   | { code: 'META_DESCRIPTION_TOO_LONG'; limit: number; actual: number; metaDescription: string }
   | { code: 'HEADING_STRUCTURE'; problem: HeadingProblem; heading: string; detail: string }
   | { code: 'FAQ_COUNT_OUT_OF_RANGE'; min: number; max: number | null; actual: number }
-  | { code: 'OG_TAGS_MISSING'; missing: ('ogTitle' | 'ogDescription' | 'ogImage')[] }
+  | { code: 'OG_TAGS_MISSING'; missing: ('ogTitle' | 'ogDescription')[] }
   | { code: 'READING_LEVEL_TOO_HIGH'; limit: number; actual: number }
   | {
       code: 'BANNED_PHRASE'
@@ -24,6 +24,10 @@ export type Violation =
 export interface StructuralCheckOptions {
   /** Lower-cased tenant banned words from the active brand voice. */
   brandBannedWords?: string[]
+  /** The body as plain text, when the caller already has it; derived from `article.body` otherwise. */
+  bodyText?: string
+  /** The body's headings, when the caller already has them; derived from `article.body` otherwise. */
+  headings?: HeadingInfo[]
 }
 
 const READING_GRADE_LIMIT = 11
@@ -37,7 +41,7 @@ function countSyllables(word: string): number {
   return Math.max(1, syllables)
 }
 
-export function fleschKincaidGrade(text: string): number | null {
+function fleschKincaidGrade(text: string): number | null {
   const words = text.split(/\s+/).filter((w) => /[a-zA-Z]/.test(w))
   if (words.length === 0) return null
   const sentences = Math.max(1, (text.match(/[.!?]+(?=\s|$)/g) ?? []).length)
@@ -49,15 +53,25 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+type BannedPattern = { phrase: string; pattern: RegExp; source: 'platform' | 'brand' }
+
+/** One whole-word, case-insensitive pattern per phrase, built once for every field. */
+function bannedPatterns(phrases: string[], source: 'platform' | 'brand'): BannedPattern[] {
+  return phrases.map((phrase) => ({
+    phrase,
+    pattern: new RegExp(`(?<![a-zA-Z0-9])${escapeRegex(phrase)}(?![a-zA-Z0-9])`, 'gi'),
+    source,
+  }))
+}
+
 function bannedPhraseViolations(
   field: string,
   text: string,
-  phrases: string[],
-  source: 'platform' | 'brand',
+  patterns: BannedPattern[],
 ): Violation[] {
   const violations: Violation[] = []
-  for (const phrase of phrases) {
-    const pattern = new RegExp(`(?<![a-zA-Z0-9])${escapeRegex(phrase)}(?![a-zA-Z0-9])`, 'gi')
+  for (const { phrase, pattern, source } of patterns) {
+    // `matchAll` works on a copy of the regex, so a shared global pattern is safe.
     for (const match of text.matchAll(pattern)) {
       const start = Math.max(0, (match.index ?? 0) - 30)
       const end = Math.min(text.length, (match.index ?? 0) + phrase.length + 30)
@@ -73,10 +87,14 @@ function bannedPhraseViolations(
   return violations
 }
 
-function headingViolations(article: Article, template: Template): Violation[] {
+function headingViolations(
+  article: Article,
+  template: Template,
+  precomputed?: HeadingInfo[],
+): Violation[] {
   const violations: Violation[] = []
   if (!article.body) return violations
-  const headings = extractHeadings(article.body as RichText)
+  const headings = precomputed ?? extractHeadings(article.body as RichText)
 
   // The article title renders as the page's H1, so any h1 inside the body
   // makes more than one H1 on the page.
@@ -108,7 +126,8 @@ function headingViolations(article: Article, template: Template): Violation[] {
   // only the template's explicit requiredSections are enforced.
   const bodyH2s = new Set(headings.filter((h) => h.level === 2).map((h) => h.text.toLowerCase()))
   for (const section of template.requiredSections ?? []) {
-    if (!bodyH2s.has(section.heading.toLowerCase())) {
+    // A stray space in the template's heading is not a different section.
+    if (!bodyH2s.has(section.heading.trim().toLowerCase())) {
       violations.push({
         code: 'HEADING_STRUCTURE',
         problem: 'missing_section',
@@ -153,7 +172,7 @@ export function runStructuralChecks(
     })
   }
 
-  violations.push(...headingViolations(article, template))
+  violations.push(...headingViolations(article, template, options.headings))
 
   if (seo.faqRequired) {
     const min = seo.faqMinQuestions ?? 1
@@ -172,13 +191,14 @@ export function runStructuralChecks(
     // failed structural QA on a field nothing could ever fill, and no amount of
     // regenerating could fix it. The sharing text is still enforced, because
     // the writer can and does produce it.
-    const missing: ('ogTitle' | 'ogDescription' | 'ogImage')[] = []
+    const missing: ('ogTitle' | 'ogDescription')[] = []
     if (!article.ogTitle) missing.push('ogTitle')
     if (!article.ogDescription) missing.push('ogDescription')
     if (missing.length > 0) violations.push({ code: 'OG_TAGS_MISSING', missing })
   }
 
-  const bodyText = article.body ? lexicalToPlainText(article.body as RichText) : ''
+  const bodyText =
+    options.bodyText ?? (article.body ? lexicalToPlainText(article.body as RichText) : '')
   if (bodyText) {
     const grade = fleschKincaidGrade(bodyText)
     if (grade !== null && grade > READING_GRADE_LIMIT) {
@@ -205,10 +225,13 @@ export function runStructuralChecks(
   const brandWords = (options.brandBannedWords ?? []).filter(
     (w) => w && !platformLower.has(w.toLowerCase()),
   )
+  const patterns = [
+    ...bannedPatterns(styleGuide.bannedPhrases, 'platform'),
+    ...bannedPatterns(brandWords, 'brand'),
+  ]
   for (const [field, text] of textFields) {
     if (!text) continue
-    violations.push(...bannedPhraseViolations(field, text, styleGuide.bannedPhrases, 'platform'))
-    violations.push(...bannedPhraseViolations(field, text, brandWords, 'brand'))
+    violations.push(...bannedPhraseViolations(field, text, patterns))
   }
 
   return violations

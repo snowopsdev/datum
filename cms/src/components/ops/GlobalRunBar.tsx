@@ -36,6 +36,28 @@ const AWAITING_RUN_MS = 20000
 
 const DISMISSED_KEY = 'datum.runbar.dismissed'
 
+/**
+ * How far before this client mounted a run may have finished and still be
+ * missing from the page the server rendered. Older completions were already
+ * on that page, so the first poll does not refresh for them.
+ */
+const FIRST_POLL_GRACE_MS = 10000
+
+/**
+ * Payload's signed-out admin routes. The bar is mounted on every admin route,
+ * these included, and there is no run to show anyone who cannot sign in yet.
+ */
+const SIGNED_OUT_ROUTES = [
+  '/admin/login',
+  '/admin/logout',
+  '/admin/logout-inactivity',
+  '/admin/forgot',
+  '/admin/reset',
+  '/admin/create-first-user',
+]
+const isSignedOutRoute = (pathname: string | null) =>
+  !!pathname && SIGNED_OUT_ROUTES.some((r) => pathname === r || pathname.startsWith(`${r}/`))
+
 /** Also run on the server, where `window` throws: nothing is dismissed there. */
 const readDismissed = (): string | null => {
   try {
@@ -60,6 +82,18 @@ const elapsed = (fromIso: string | null, now: number): string => {
   const mins = Math.floor(total / 60)
   return mins > 0 ? `${mins}m ${total % 60}s` : `${total}s`
 }
+
+type RunArticle = RunStatusDTO['articles'][number]
+
+/** The article furthest back: stages run in order, so it is the current work. */
+const laggard = (articles: RunArticle[]): RunArticle | undefined =>
+  articles.reduce<RunArticle | undefined>(
+    (min, a) =>
+      !min || (STAGE_PROGRESS[a.status]?.step ?? 99) < (STAGE_PROGRESS[min.status]?.step ?? 99)
+        ? a
+        : min,
+    undefined,
+  )
 
 /**
  * Publishes the bar's rendered height as `--datum-runbar-h`, so the bottom
@@ -92,6 +126,9 @@ function trackBarHeight(node: HTMLDivElement | null) {
 export function GlobalRunBar() {
   const router = useRouter()
   const pathname = usePathname()
+  // Payload's login navigates client-side, so this is keyed on the route:
+  // polling starts once the operator leaves the login page, never before.
+  const signedIn = !isSignedOutRoute(pathname)
   const [polledRun, setRun] = useState<RunStatusDTO | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [dismissed, setDismissed] = useState<string | null>(readDismissed)
@@ -130,7 +167,10 @@ export function GlobalRunBar() {
   }, [announced])
 
   useEffect(() => {
+    if (!signedIn) return
     let mounted = true
+    let initialized = false
+    const mountedAt = Date.now()
     const stop = startRunPolling({
       visibility: document,
       wake: window,
@@ -156,7 +196,20 @@ export function GlobalRunBar() {
         trackedRuns.current = new Set(activeIds)
         // A short run can finish between idle polls (or before the first poll).
         // Refresh each newly observed completion even if we never saw it active.
-        const newlySettled = next && !nextActive && (wasActive || prev?.runId !== next.runId)
+        // The first poll has nothing to compare against, and the server just
+        // rendered the page: refresh only for the run this client announced, or
+        // one that finished around or after the render.
+        const first = !initialized
+        initialized = true
+        const finished = next?.completedAtIso ? Date.parse(next.completedAtIso) : NaN
+        const newlySettled =
+          next &&
+          !nextActive &&
+          (first
+            ? waitingFor !== null ||
+              !Number.isFinite(finished) ||
+              finished >= mountedAt - FIRST_POLL_GRACE_MS
+            : wasActive || prev?.runId !== next.runId)
         if (newlySettled || trackedSettled) router.refresh()
         setRun(next)
         setNow(Date.now())
@@ -168,16 +221,27 @@ export function GlobalRunBar() {
       mounted = false
       stop()
     }
-  }, [router])
+  }, [router, signedIn])
 
   const failed = shown?.status === 'failed'
   const finishedAt = shown?.completedAtIso ? new Date(shown.completedAtIso).getTime() : NaN
   const settledVisible = failed
     ? !Number.isFinite(finishedAt) || now - finishedAt <= FAILED_VISIBLE_MS
     : Number.isFinite(finishedAt) && now - finishedAt <= SETTLED_LINGER_MS
-  const visible = awaiting || (!!shown && dismissed !== shown.runId && (active || settledVisible))
-  // A failure has nothing left to tick or expire.
-  const ticking = visible && !failed
+  const visible =
+    signedIn && (awaiting || (!!shown && dismissed !== shown.runId && (active || settledVisible)))
+  // Only an active run has a clock to tick. A finished run only has to expire,
+  // and a failure has nothing left to tick or expire.
+  const ticking = visible && active
+  const hideAt =
+    visible && !active && !failed && Number.isFinite(finishedAt)
+      ? finishedAt + SETTLED_LINGER_MS
+      : null
+  useEffect(() => {
+    if (hideAt === null) return
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, hideAt - Date.now()) + 1)
+    return () => clearTimeout(timer)
+  }, [hideAt])
   useEffect(() => {
     if (!ticking) return
     let timer: ReturnType<typeof setInterval> | undefined
@@ -203,6 +267,12 @@ export function GlobalRunBar() {
       ? `${r.failures[0].keyword} failed at ${r.failures[0].stage}${r.failures.length > 1 ? ` (+${r.failures.length - 1} more)` : ''}`
       : (r.errorSummary ?? 'The run did not complete')
 
+  // The article whose status is furthest back is the one the pipeline is on.
+  const current = shown ? laggard(shown.articles) : undefined
+  const stageLabel = current
+    ? (STAGE_PROGRESS[current.status]?.label ?? 'Finishing up')
+    : 'Starting'
+
   // The live regions stay mounted whether or not the bar is: a region that
   // appears together with its text is often not announced at all. They carry
   // state changes only — never the elapsed clock, which would be re-read every
@@ -213,13 +283,7 @@ export function GlobalRunBar() {
     else if (shown.status === 'failed') announcement.alert = `Run failed. ${failureText(shown)}`
     else if (shown.status === 'succeeded') announcement.status = 'Run finished successfully'
     else if (shown.status === 'queued') announcement.status = 'Run queued'
-    else {
-      const lagging = [...shown.articles].sort(
-        (a, b) => (STAGE_PROGRESS[a.status]?.step ?? 99) - (STAGE_PROGRESS[b.status]?.step ?? 99),
-      )[0]
-      const label = lagging ? (STAGE_PROGRESS[lagging.status]?.label ?? 'Finishing up') : 'Starting'
-      announcement.status = `Run in progress: ${label}`
-    }
+    else announcement.status = `Run in progress: ${stageLabel}`
   }
   const live = (
     <>
@@ -257,14 +321,6 @@ export function GlobalRunBar() {
   const total = moved.reduce((sum, [, n]) => sum + n, 0)
 
   const activity = run.activity
-  // The article whose status is furthest back is the one the pipeline is on:
-  // stages run in order, so the laggard is the current work.
-  const current = [...run.articles].sort(
-    (a, b) => (STAGE_PROGRESS[a.status]?.step ?? 99) - (STAGE_PROGRESS[b.status]?.step ?? 99),
-  )[0]
-  const stageLabel = current
-    ? (STAGE_PROGRESS[current.status]?.label ?? 'Finishing up')
-    : 'Starting'
   // The stepper's numbering (`CONTENT_STAGES`), not the four pipeline stages
   // `STAGE_PROGRESS` counts — the bar's step has to match the piece's stepper.
   const stageStep = current ? stageOf(current.status).step : 1

@@ -163,3 +163,17 @@ it('takes the saved brief as stored, so a trimmed angle is not left dirty, and k
     { timeout: 2000 },
   )
 })
+
+it('says so when the save call itself fails, instead of failing silently', async () => {
+  // A server action that cannot be reached rejects rather than returning
+  // `{ ok: false }`; the editor must still show something.
+  localStorage.clear()
+  vi.mocked(saveBriefAction).mockRejectedValueOnce(new Error('Failed to fetch'))
+  render(editor('An old angle'))
+  fireEvent.change(screen.getByLabelText(/^Angle/), { target: { value: 'A new angle' } })
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  })
+  expect((await screen.findByRole('alert')).textContent).toContain('Failed to fetch')
+  expect(document.querySelector('.datum-ops__dirty')?.textContent).not.toBe('')
+})

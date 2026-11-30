@@ -50,9 +50,10 @@ import { userAgentFor } from '../tenant'
 import { mapWithConcurrency } from './concurrency'
 import { fetchPage, type FetchedPage } from './fetchPage'
 import {
-  type InternalCorpusDoc,
-  internalCorpusEntry,
   countUnverifiedExcerpts,
+  type InternalCorpusDoc,
+  type InternalCorpusEntry,
+  internalCorpusEntry,
 } from './internalCorpus'
 import {
   FACET_CLUSTERING_SYSTEM,
@@ -72,6 +73,28 @@ export const INTERNAL_CORPUS_CAP = 5
 
 /** Claims sent to the clustering call; beyond this the prompt costs more than it learns. */
 export const FACET_CLAIM_CAP = 400
+
+/**
+ * The share of `FACET_CLAIM_CAP` held back for our own articles' claims. Ten
+ * SERP pages can fill the whole cap on their own, and without a reserve the
+ * internal claims — always pooled last — would never reach clustering.
+ */
+export const INTERNAL_FACET_CLAIM_RESERVE = 100
+
+/**
+ * The claims sent to facet clustering: SERP claims first, then internal ones,
+ * with up to `INTERNAL_FACET_CLAIM_RESERVE` of the cap kept for the internal
+ * claims whenever there are any. A reserve the internal side does not use is
+ * left to the SERP claims.
+ */
+export function facetClusteringClaims(
+  serpClaims: BaselineClaim[],
+  internalClaims: BaselineClaim[],
+  cap = FACET_CLAIM_CAP,
+): BaselineClaim[] {
+  const internal = internalClaims.slice(0, Math.min(INTERNAL_FACET_CLAIM_RESERVE, cap))
+  return [...serpClaims.slice(0, cap - internal.length), ...internal]
+}
 
 /** Pages fetched, and pages sent for claim extraction, at a time. */
 const CONCURRENCY = 3
@@ -192,16 +215,11 @@ export function snapshotHash(pages: { url: string; textHash: string }[]): string
 /** One row of the snapshot's `pages` array, built from a SERP result plus its fetch. */
 type PageRow = NonNullable<CorpusSnapshot['pages']>[number]
 
-/**
- * How many of a document's claims quote something the document does not say.
- *
- * The claims are kept either way, deliberately: a hallucinated excerpt makes a
- * baseline claim untrustworthy, but dropping it shrinks the baseline, and a
- * smaller baseline makes every draft scored against it look *more* novel. Over-
- * dropping would cause false passes, which is worse than a soft claim. The
- * count is recorded per document so PR3 can decide whether to weight or drop.
- */
-export { countUnverifiedExcerpts } from './internalCorpus'
+/** The snapshot fields the research stage reads back; a reused row is loaded with only these. */
+export type ResolvedSnapshot = Pick<
+  CorpusSnapshot,
+  'id' | 'capturedAt' | 'status' | 'facets' | 'gaps' | 'baselineDocCount'
+>
 
 /**
  * The corpus snapshot for this article's keyword: an existing one when it is
@@ -221,7 +239,7 @@ export async function getOrBuildSnapshot(
   template: Template,
   serp: SerpResearch,
   queryCluster: QueryClusterEntry[],
-): Promise<CorpusSnapshot> {
+): Promise<ResolvedSnapshot> {
   const now = new Date()
   const key = keywordKey(article.keyword)
   const country = config.ahrefsCountry
@@ -233,6 +251,8 @@ export async function getOrBuildSnapshot(
     },
     sort: '-capturedAt',
     limit: REUSE_LOOKBACK,
+    // Reuse needs only these; the full row carries every page's text and claim.
+    select: { capturedAt: true, status: true, facets: true, gaps: true, baselineDocCount: true },
     depth: 0,
   })
   const previous = pickReusable(existing, now)
@@ -249,7 +269,7 @@ export async function getOrBuildSnapshot(
   const userAgent = userAgentFor(ctx.tenant.profile.targetDomain)
   const fetched = await mapWithConcurrency(serpPages, CONCURRENCY, (page) =>
     // The run's mode, not the process default: a mock run must never crawl.
-    fetchPage(page.url, { userAgent, mock: ctx.mode === 'mock' }),
+    fetchPage(page.url, { userAgent, mock: ctx.mode === 'mock', signal: ctx.signal }),
   )
   const crawled = serpPages.map((page, index) => ({
     page,
@@ -283,6 +303,7 @@ export async function getOrBuildSnapshot(
     const created = await ctx.payload.create({
       collection: 'corpus-snapshots',
       overrideAccess: true,
+      depth: 0,
       data: {
         keyword: article.keyword,
         keywordKey: key,
@@ -319,78 +340,44 @@ export async function getOrBuildSnapshot(
     )
   }
 
-  const serpClaims = await mapWithConcurrency(okPages, CONCURRENCY, async ({ page, fetched }) => {
-    const { json } = await completeJSONLogged(ctx, 'claimExtraction', article.id, {
-      system: PAGE_CLAIM_EXTRACTION_SYSTEM,
-      user: pageClaimUser(article.keyword, page, fetched.text),
-      fixtureKey: 'page',
+  const extractSerpClaims = () =>
+    mapWithConcurrency(okPages, CONCURRENCY, async ({ page, fetched }) => {
+      const { json } = await completeJSONLogged(ctx, 'claimExtraction', article.id, {
+        system: PAGE_CLAIM_EXTRACTION_SYSTEM,
+        user: pageClaimUser(article.keyword, page, fetched.text),
+        fixtureKey: 'page',
+      })
+      const claims = parsePageClaims(json, {
+        docId: `serp:${page.position}`,
+        sourceKind: 'serp',
+        idPrefix: `b${page.position}`,
+        url: page.url,
+      })
+      const unverified = countUnverifiedExcerpts(claims, fetched.text)
+      if (unverified > 0) {
+        console.warn(
+          `[research] page ${page.position}: ${unverified}/${claims.length} claim excerpts ` +
+            `not found in the fetched text`,
+        )
+      }
+      return { position: page.position, claims, unverified }
     })
-    const claims = parsePageClaims(json, {
-      docId: `serp:${page.position}`,
-      sourceKind: 'serp',
-      idPrefix: `b${page.position}`,
-      url: page.url,
-    })
-    const unverified = countUnverifiedExcerpts(claims, fetched.text)
-    if (unverified > 0) {
-      console.warn(
-        `[research] page ${page.position}: ${unverified}/${claims.length} claim excerpts ` +
-          `not found in the fetched text`,
-      )
-    }
-    return { position: page.position, claims, unverified }
-  })
 
-  // Our own published articles on the same topic.
-  const { docs: published } = await ctx.payload.find({
-    collection: 'articles',
-    where: {
-      and: [{ status: { equals: 'published' } }, { id: { not_equals: article.id } }],
-    },
-    depth: 0,
-    // Most-recently-touched first, so once the site passes 200 published
-    // articles the window we score against is at least the current content
-    // rather than an arbitrary slice.
-    sort: '-updatedAt',
-    limit: 200,
-    select: { keyword: true, updatedAt: true },
-  })
-  const internalDocs = selectInternalCorpus(
-    article.keyword,
-    published as InternalCorpusDoc[],
-    INTERNAL_CORPUS_CAP,
-  )
-  // Rank small rows first, then read bodies only for the selected documents.
-  const { docs: selectedDocs } =
-    internalDocs.length > 0
-      ? await ctx.payload.find({
-          collection: 'articles',
-          where: { id: { in: internalDocs.map((doc) => doc.id) } },
-          select: {
-            keyword: true,
-            updatedAt: true,
-            title: true,
-            body: true,
-            faqItems: true,
-          },
-          depth: 0,
-          pagination: false,
-        })
-      : { docs: [] }
-  const byId = new Map(selectedDocs.map((doc) => [doc.id, doc]))
-  const orderedDocs = internalDocs.flatMap((doc) => {
-    const selected = byId.get(doc.id)
-    return selected ? [selected] : []
-  })
-  // Cache checks and extraction both benefit from bounded concurrency.
-  const internalEntries = await mapWithConcurrency(orderedDocs, CONCURRENCY, (doc) =>
-    internalCorpusEntry(ctx, article.id, article.keyword, doc),
-  )
+  // The SERP extraction and the internal corpus are independent, so they run
+  // side by side. Both settle before either error is raised, so no paid call
+  // is still in flight — or missing its cost row — when the build fails.
+  const [serpResult, internalResult] = await Promise.allSettled([
+    extractSerpClaims(),
+    loadInternalCorpus(ctx, article),
+  ])
+  if (serpResult.status === 'rejected') throw serpResult.reason
+  if (internalResult.status === 'rejected') throw internalResult.reason
+  const serpClaims = serpResult.value
+  const internalEntries = internalResult.value
 
-  const claims: BaselineClaim[] = [
-    ...serpClaims.flatMap((entry) => entry.claims),
-    ...internalEntries.flatMap((entry) => entry.claims),
-  ]
+  const serpBaseline = serpClaims.flatMap((entry) => entry.claims)
+  const internalBaseline = internalEntries.flatMap((entry) => entry.claims)
+  const claims: BaselineClaim[] = [...serpBaseline, ...internalBaseline]
   const baselineDocCount = okPages.length + internalEntries.length
 
   // Cluster the pooled claims into consensus facets and the gaps they leave.
@@ -404,7 +391,7 @@ export async function getOrBuildSnapshot(
         article.keyword,
         queryCluster,
         hints,
-        claims.slice(0, FACET_CLAIM_CAP).map((claim) => ({
+        facetClusteringClaims(serpBaseline, internalBaseline).map((claim) => ({
           id: claim.id,
           text: claim.text,
           docId: claim.source.docId,
@@ -429,6 +416,7 @@ export async function getOrBuildSnapshot(
   const created = await ctx.payload.create({
     collection: 'corpus-snapshots',
     overrideAccess: true,
+    depth: 0,
     data: {
       keyword: article.keyword,
       keywordKey: key,
@@ -478,4 +466,62 @@ export async function getOrBuildSnapshot(
     )
   }
   return created
+}
+
+/**
+ * Our own published articles on the same topic, with their claims: ranked on
+ * small rows first, then bodies read only for the selected documents. A
+ * withdrawn (archived) article is not part of what the site says any more.
+ */
+async function loadInternalCorpus(
+  ctx: StageContext,
+  article: Article,
+): Promise<InternalCorpusEntry[]> {
+  const { docs: published } = await ctx.payload.find({
+    collection: 'articles',
+    where: {
+      and: [
+        { status: { equals: 'published' } },
+        { archived: { not_equals: true } },
+        { id: { not_equals: article.id } },
+      ],
+    },
+    depth: 0,
+    // Most-recently-touched first, so once the site passes 200 published
+    // articles the window we score against is at least the current content
+    // rather than an arbitrary slice.
+    sort: '-updatedAt',
+    limit: 200,
+    select: { keyword: true, updatedAt: true },
+  })
+  const internalDocs = selectInternalCorpus(
+    article.keyword,
+    published as InternalCorpusDoc[],
+    INTERNAL_CORPUS_CAP,
+  )
+  const { docs: selectedDocs } =
+    internalDocs.length > 0
+      ? await ctx.payload.find({
+          collection: 'articles',
+          where: { id: { in: internalDocs.map((doc) => doc.id) } },
+          select: {
+            keyword: true,
+            updatedAt: true,
+            title: true,
+            body: true,
+            faqItems: true,
+          },
+          depth: 0,
+          pagination: false,
+        })
+      : { docs: [] }
+  const byId = new Map(selectedDocs.map((doc) => [doc.id, doc]))
+  const orderedDocs = internalDocs.flatMap((doc) => {
+    const selected = byId.get(doc.id)
+    return selected ? [selected] : []
+  })
+  // Cache checks and extraction both benefit from bounded concurrency.
+  return mapWithConcurrency(orderedDocs, CONCURRENCY, (doc) =>
+    internalCorpusEntry(ctx, article.id, article.keyword, doc),
+  )
 }

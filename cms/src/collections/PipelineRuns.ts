@@ -43,7 +43,13 @@ export const PipelineRuns: CollectionConfig = {
     // exist — so the ceiling is only there to stop a runaway select-all, and
     // the DB column is plain numeric either way.
     { name: 'requestedCount', type: 'number', required: true, min: 1, max: 50 },
-    { name: 'articles', type: 'relationship', relationTo: 'articles', hasMany: true },
+    {
+      name: 'articles',
+      type: 'relationship',
+      relationTo: 'articles',
+      hasMany: true,
+      maxDepth: 0,
+    },
     { name: 'configFingerprint', type: 'text', required: true, index: true },
     { name: 'configSnapshot', type: 'json', required: true },
     { name: 'finalStatuses', type: 'json' },

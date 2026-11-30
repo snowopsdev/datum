@@ -51,7 +51,7 @@ describe('revalidate webhook consumer', () => {
     revalidated.length = 0
   })
 
-  it('accepts a signed publish transition and purges both article paths', async () => {
+  it('accepts a signed publish transition and purges both article paths and the home list', async () => {
     const rawBody = JSON.stringify({
       event: ARTICLE_STATUS_EVENT,
       articleId: 1,
@@ -62,7 +62,7 @@ describe('revalidate webhook consumer', () => {
     const response = await post(rawBody, signedHeaders(rawBody))
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ revalidated: true })
-    expect(revalidated).toEqual(['/articles/1', '/articles/some-article'])
+    expect(revalidated).toEqual(['/articles/1', '/articles/some-article', '/'])
   })
 
   it('purges the previous slug when an unpublish renamed it in the same save', async () => {
@@ -76,11 +76,14 @@ describe('revalidate webhook consumer', () => {
     })
     const response = await post(rawBody, signedHeaders(rawBody))
     expect(response.status).toBe(200)
+    // One purge per slug, and each purge includes the home list.
     expect(revalidated).toEqual([
       '/articles/1',
       '/articles/renamed-article',
+      '/',
       '/articles/1',
       '/articles/original-article',
+      '/',
     ])
   })
 

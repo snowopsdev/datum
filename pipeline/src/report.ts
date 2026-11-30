@@ -128,36 +128,39 @@ export async function printReport(payload: Payload, period: ReportPeriod): Promi
   const periodDays = period === 'week' ? 7 : 30
   const periodStart = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000)
 
-  const { docs: articles } = await payload.find({
-    collection: 'articles',
-    select: {
-      keyword: true,
-      title: true,
-      status: true,
-      template: true,
-      qaResults: true,
-      informationGain: true,
-      archived: true,
-    },
-    populate: { templates: { name: true } },
-    pagination: false,
-    depth: 1,
-    sort: 'createdAt',
-  })
-  const { docs: allCostRows } = await payload.find({
-    collection: 'cost-log',
-    select: {
-      article: true,
-      stage: true,
-      model: true,
-      costUsd: true,
-      createdAt: true,
-      inputTokens: true,
-      outputTokens: true,
-    },
-    pagination: false,
-    depth: 0,
-  })
+  // Independent reads, so they go together.
+  const [{ docs: articles }, { docs: allCostRows }] = await Promise.all([
+    payload.find({
+      collection: 'articles',
+      select: {
+        keyword: true,
+        title: true,
+        status: true,
+        template: true,
+        qaResults: true,
+        informationGain: true,
+        archived: true,
+      },
+      populate: { templates: { name: true } },
+      pagination: false,
+      depth: 1,
+      sort: 'createdAt',
+    }),
+    payload.find({
+      collection: 'cost-log',
+      select: {
+        article: true,
+        stage: true,
+        model: true,
+        costUsd: true,
+        createdAt: true,
+        inputTokens: true,
+        outputTokens: true,
+      },
+      pagination: false,
+      depth: 0,
+    }),
+  ])
   const costRows = allCostRows.filter((r) => r.createdAt >= periodStart.toISOString())
 
   const lines: string[] = []
@@ -263,13 +266,13 @@ export async function printReport(payload: Payload, period: ReportPeriod): Promi
   // lifetime published count would understate cost per article.
   const published = articles.filter((a) => a.status === 'published')
   const publishedIds = new Set(published.map((a) => a.id))
-  const allTimeSpend = allCostRows.reduce((sum, r) => sum + (r.costUsd ?? 0), 0)
-  const publishedSpend = allCostRows
-    .filter((r) => {
-      const id = articleIdOf(r)
-      return id !== null && publishedIds.has(id)
-    })
-    .reduce((sum, r) => sum + (r.costUsd ?? 0), 0)
+  const sumCost = (rows: typeof allCostRows) => rows.reduce((sum, r) => sum + (r.costUsd ?? 0), 0)
+  // A row with no article (topic discovery, workspace setup) was never spent on
+  // an article, so it is neither published spend nor waste.
+  const articleRows = allCostRows.filter((r) => articleIdOf(r) !== null)
+  const workspaceSpend = sumCost(allCostRows) - sumCost(articleRows)
+  const allTimeSpend = sumCost(articleRows)
+  const publishedSpend = sumCost(articleRows.filter((r) => publishedIds.has(articleIdOf(r)!)))
   lines.push('')
   lines.push('== Published (all-time) ==')
   lines.push(`published articles: ${published.length}, spend on them: ${usd(publishedSpend)}`)
@@ -279,9 +282,14 @@ export async function printReport(payload: Payload, period: ReportPeriod): Promi
   const waste = allTimeSpend - publishedSpend
   lines.push(
     `waste (spend on unpublished articles): ${usd(waste)}${
-      allTimeSpend > 0 ? ` (${((waste / allTimeSpend) * 100).toFixed(1)}% of all-time spend)` : ''
+      allTimeSpend > 0
+        ? ` (${((waste / allTimeSpend) * 100).toFixed(1)}% of all-time article spend)`
+        : ''
     }`,
   )
+  if (workspaceSpend > 0) {
+    lines.push(`workspace spend (not tied to an article): ${usd(workspaceSpend)}`)
+  }
 
   // ---- Information gain ----
   // Every number under here is an uncalibrated LLM estimate rolled up; it is a
@@ -309,56 +317,52 @@ export async function printReport(payload: Payload, period: ReportPeriod): Promi
     lines.push(
       `mean verification ratio: ${meanOf(scored, (a) => a.informationGain?.verificationRatio)}`,
     )
+  }
 
-    // Status *and* decision, not decision alone. A reviewer override moves the
-    // article to `verified` but deliberately leaves the `HUMAN_REVIEW`/`BLOCK`
-    // decision on it as the record of what was overridden, so a decision-only
-    // filter would keep every resolved article queued forever and the queue
-    // would only ever grow. The status is what says whether a human still owes
-    // this article a decision; `ReportsPanel.tsx` reads the same queue off
-    // status for the same reason.
-    // Archived pieces are set aside: nobody owes them a decision.
-    const queue = scored.filter(
-      (a) =>
-        a.archived !== true &&
-        (a.status === 'needs_review' || a.status === 'blocked') &&
-        (a.informationGain?.decision === 'HUMAN_REVIEW' || a.informationGain?.decision === 'BLOCK'),
+  // Status alone, as `articleReportSummary.ts` reads it. A reviewer override
+  // moves the article to `verified` but deliberately leaves the
+  // `HUMAN_REVIEW`/`BLOCK` decision on it as the record of what was overridden,
+  // so a decision filter would keep every resolved article queued forever; and
+  // an article sent back to review with its summary cleared still waits on a
+  // human. The status is what says whether a human still owes it a decision.
+  // Archived pieces are set aside: nobody owes them a decision.
+  const queue = articles.filter(
+    (a) => a.archived !== true && (a.status === 'needs_review' || a.status === 'blocked'),
+  )
+  lines.push('')
+  lines.push(`-- Review queue (${queue.length} article(s) at needs_review/blocked) --`)
+  if (queue.length === 0) lines.push('(none)')
+  const runIds = [
+    ...new Set(
+      queue.flatMap((article) => {
+        const id = informationGainRunId(article)
+        return id == null ? [] : [id]
+      }),
+    ),
+  ]
+  const { docs: reasonRows } =
+    runIds.length > 0
+      ? await payload.find({
+          collection: 'information-gain-runs',
+          where: { id: { in: runIds } },
+          select: { reasons: true },
+          pagination: false,
+          depth: 0,
+        })
+      : { docs: [] }
+  const reasonsByRun = new Map(reasonRows.map((run) => [run.id, run.reasons]))
+  for (const article of queue) {
+    lines.push(
+      `article ${article.id} "${article.title ?? article.keyword}" [${templateNameOf(article)}] ` +
+        `${article.informationGain?.decision ?? 'no decision'} (status ${article.status})`,
     )
-    lines.push('')
-    lines.push(`-- Review queue (${queue.length} article(s) at needs_review/blocked) --`)
-    if (queue.length === 0) lines.push('(none)')
-    const runIds = [
-      ...new Set(
-        queue.flatMap((article) => {
-          const id = informationGainRunId(article)
-          return id == null ? [] : [id]
-        }),
-      ),
-    ]
-    const { docs: reasonRows } =
-      runIds.length > 0
-        ? await payload.find({
-            collection: 'information-gain-runs',
-            where: { id: { in: runIds } },
-            select: { reasons: true },
-            pagination: false,
-            depth: 0,
-          })
-        : { docs: [] }
-    const reasonsByRun = new Map(reasonRows.map((run) => [run.id, run.reasons]))
-    for (const article of queue) {
-      lines.push(
-        `article ${article.id} "${article.title ?? article.keyword}" [${templateNameOf(article)}] ` +
-          `${article.informationGain?.decision} (status ${article.status})`,
-      )
-      const reasons = topReasons(reasonsByRun, article)
-      if (reasons.length === 0) lines.push('  (linked run has no recorded reasons)')
-      for (const reason of reasons) {
-        // The claim id is what separates two otherwise identical reasons, so it
-        // goes in the line rather than only in the stored run.
-        const claim = typeof reason.claimId === 'string' ? ` [${reason.claimId}]` : ''
-        lines.push(`  ${reason.severity} ${reason.policy}${claim}: ${reason.message}`)
-      }
+    const reasons = topReasons(reasonsByRun, article)
+    if (reasons.length === 0) lines.push('  (linked run has no recorded reasons)')
+    for (const reason of reasons) {
+      // The claim id is what separates two otherwise identical reasons, so it
+      // goes in the line rather than only in the stored run.
+      const claim = typeof reason.claimId === 'string' ? ` [${reason.claimId}]` : ''
+      lines.push(`  ${reason.severity} ${reason.policy}${claim}: ${reason.message}`)
     }
   }
 

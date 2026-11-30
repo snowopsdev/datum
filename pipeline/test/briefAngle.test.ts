@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildBriefAnglePrompt, parseBriefAngles } from '../src/briefAngle'
+import type { Article, Template } from '../../cms/src/payload-types'
+import { buildBriefAnglePrompt, parseBriefAngles, proposeBriefAngles } from '../src/briefAngle'
+import type { LlmClient } from '../src/llm'
+import type { StageContext } from '../src/stages'
 import { emptyIcpContent, emptyTenantContext, emptyPositioningContent } from '../src/tenant'
 import { BRAND_VOICE_FIXTURE } from '../../cms/src/lib/brandVoiceFixture'
 
@@ -47,4 +50,42 @@ test('an option tied to no pain and no gap is not grounded, so it is dropped', (
   assert.deepEqual(parseBriefAngles({angles: [{...option, pain: null, gaps: []}]}, allowed), [])
   assert.equal(parseBriefAngles({angles: [{...option, pain: null}]}, allowed).length, 1, 'a known gap alone grounds it')
   assert.equal(parseBriefAngles({angles: [{...option, gaps: []}]}, allowed).length, 1, 'a known pain alone grounds it')
+})
+
+test('a pain copied with its evidence refs still matches', () => {
+  // `icpToPrompt` renders "Wasting beans. [hypothesis] (evidence: R1 (call notes))".
+  for (const pain of ['Wasting beans. [hypothesis] (evidence: R1 (call notes); R2)', 'Wasting beans (evidence: R1)']) {
+    assert.deepEqual(parseBriefAngles({angles: [{...option, pain}]}, allowed).map(o => o.pain), ['Wasting beans'], pain)
+  }
+})
+
+test('a gap label echoed in another case or spacing comes back as stored', () => {
+  const [parsed] = parseBriefAngles({angles: [{...option, gaps: ['  water QUALITY ', 'Water quality']}]}, allowed)
+  assert.deepEqual(parsed?.gaps, ['Water quality'])
+})
+
+const angleCtx = (llm: LlmClient, signal?: AbortSignal) => ({
+  llm, signal, mode: 'mock', runId: 'angles', brandVoice: null, tenant: emptyTenantContext(),
+  models: {briefAngle: 'mock'},
+  payload: {create: async () => ({id: 1})},
+}) as unknown as StageContext
+const angleArticle = {id: 1, keyword: 'espresso'} as Article
+const angleTemplate = {name: 'Guide', intent: 'Explain'} as Template
+
+test('with no pain and no gap to rest on, no angle call is paid for', async () => {
+  let calls = 0
+  const llm: LlmClient = {completeJSON: async () => { calls += 1; throw new Error('unexpected call') }}
+  const result = await proposeBriefAngles(angleCtx(llm), angleArticle, angleTemplate, emptyIcpContent('Home'), [], [])
+  assert.deepEqual(result, {options: []})
+  assert.equal(calls, 0)
+})
+
+test('a run that lost its lease is not turned into a brief-angle warning', async () => {
+  const controller = new AbortController()
+  const lost = new Error('lease lost')
+  const llm: LlmClient = {completeJSON: async () => { controller.abort(lost); throw lost }}
+  await assert.rejects(
+    proposeBriefAngles(angleCtx(llm, controller.signal), angleArticle, angleTemplate, null, [], [{label: 'Water quality', description: 'd'}]),
+    /lease lost/,
+  )
 })

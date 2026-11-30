@@ -248,8 +248,8 @@ export const gateReviewOverride: CollectionBeforeChangeHook = ({
  * change under a decision without invalidating it.
  *
  * The absences are deliberate, not oversights. `titleTag`, `metaDescription`,
- * `ogTitle`/`ogDescription`/`ogImage` and `faqItems` are checked by structural
- * QA but never reach the scorer, so editing one cannot make its verdict wrong.
+ * and `ogTitle`/`ogDescription`/`ogImage` are checked by structural QA but
+ * never reach the scorer, so editing one cannot make its verdict wrong.
  * Neither can the rest of the `research` group (`rankingPagesSummary`,
  * `commonSubtopics`, `relatedQuestions`, `gaps`), which feeds the generate
  * prompt rather than the scoring passes.
@@ -257,6 +257,7 @@ export const gateReviewOverride: CollectionBeforeChangeHook = ({
 export const SCORED_CONTENT_FIELDS = [
   'title',
   'body',
+  'faqItems',
   'keyword',
   'research.snapshot',
   'research.queryCluster',
@@ -281,12 +282,28 @@ export const CLEARED_INFORMATION_GAIN = {
   scoredAt: null,
 } as const
 
-/** Reads a dotted path such as `research.facets`. */
+/** Whether a dotted path (such as `research.facets`) is present on `doc`. */
+function hasPath(doc: Record<string, unknown> | undefined, path: string): boolean {
+  let current: unknown = doc
+  for (const segment of path.split('.')) {
+    if (current === null || typeof current !== 'object' || !(segment in current)) return false
+    current = (current as Record<string, unknown>)[segment]
+  }
+  return true
+}
+
+/** Reads a dotted path such as `research.facets`, ignoring storage-only FAQ row IDs. */
 function valueAt(doc: Record<string, unknown> | undefined, path: string): unknown {
   let current: unknown = doc
   for (const segment of path.split('.')) {
     if (current === null || typeof current !== 'object') return undefined
     current = (current as Record<string, unknown>)[segment]
+  }
+  if (path === 'faqItems' && Array.isArray(current)) {
+    return current.map((item) => {
+      const row = item as { question?: unknown; answer?: unknown } | null | undefined
+      return { question: row?.question, answer: row?.answer }
+    })
   }
   return current
 }
@@ -321,6 +338,10 @@ function valueAt(doc: Record<string, unknown> | undefined, path: string): unknow
  * the status the pipeline can converge from on its own: `qaStage` picks it up,
  * and a pass there feeds it straight back into scoring at `qa_passed`. An edit
  * that already sends the article backwards keeps the status it asked for.
+ * `approved` is demoted the same way: an approved piece whose scored text
+ * changed is no longer the piece that was approved, and it would otherwise be
+ * published on schedule. Archived articles cannot have their scored content
+ * edited while archived (`gateArchivedStatus` refuses those writes first).
  */
 /**
  * Hygraph-style read-only step: while a status the table marks `readOnly`
@@ -336,40 +357,78 @@ function valueAt(doc: Record<string, unknown> | undefined, path: string): unknow
  *
  * `SCORED_CONTENT_FIELDS` is deliberately the fence: those are exactly the
  * fields whose mid-run edits corrupt or invalidate work already paid for.
+ *
+ * A person also cannot move an article *into* `qa_passed`. That status means
+ * "QA passed, ready to score", and scoring picks articles up by status alone, so
+ * a hand-set `qa_passed` skips QA even when no scored field changes. The one
+ * human path in is the justified override out of `needs_review`/`blocked`,
+ * which `gateReviewOverride` audits. `drafted` stays reachable: it is where
+ * send-backs, resets, and the invalidation demotion land.
  */
-export const gateReadOnlyStatus: CollectionBeforeChangeHook = ({ context, data, originalDoc }) => {
-  if (!originalDoc) return data
-  const status = originalDoc.status as ArticleStatus
-  if (!STATUS_META[status]?.readOnly) return data
+export const gateReadOnlyStatus: CollectionBeforeChangeHook = ({
+  context,
+  data,
+  operation,
+  originalDoc,
+  req,
+}) => {
   const supplied = (context as { articleAudit?: ArticleAuditContext } | undefined)?.articleAudit
   if (supplied?.actorType === 'pipeline' || supplied?.actorType === 'system') return data
-  // Only transitions *into a human-owned status* are exempt. Exempting any
-  // status change would let one update smuggle content edits through a jump
-  // between machine statuses (`drafted` → `qa_passed` skips QA entirely, and
-  // scoring picks articles up by status alone).
+  // A create has no status to leave, but an authenticated caller still cannot
+  // create an article straight into `qa_passed` and bypass QA.
+  if (!originalDoc || operation === 'create') {
+    if (data.status === 'qa_passed' && req?.user) {
+      throw new APIError(
+        'An article reaches qa_passed only through the QA stage; it cannot be created in qa_passed.',
+        400,
+      )
+    }
+    return data
+  }
+  const status = originalDoc.status as ArticleStatus
+  // Only transitions *into a human-owned status* are exempt from the content
+  // fence. Exempting any status change would let one update smuggle content
+  // edits through a jump between machine statuses (`drafted` → `qa_passed`
+  // skips QA entirely, and scoring picks articles up by status alone).
   const target = typeof data.status === 'string' ? (data.status as ArticleStatus) : status
-  if (target !== status && !STATUS_META[target]?.readOnly) return data
-  const original = originalDoc as Record<string, unknown>
-  const touched = SCORED_CONTENT_FIELDS.filter(
-    (path) => !sameValue(valueAt(data, path), valueAt(original, path)),
-  )
-  if (touched.length === 0) return data
-  throw new APIError(
-    `This article is ${STATUS_META[status].label} ("${status}") and its content is read-only until the run finishes. ` +
-      `Blocked fields: ${touched.join(', ')}. Send it back for revision to edit it.`,
-    400,
-  )
+  if (STATUS_META[status]?.readOnly && (target === status || STATUS_META[target]?.readOnly)) {
+    const original = originalDoc as Record<string, unknown>
+    const touched = SCORED_CONTENT_FIELDS.filter(
+      (path) => !sameValue(valueAt(data, path), valueAt(original, path)),
+    )
+    if (touched.length > 0) {
+      throw new APIError(
+        `This article is ${STATUS_META[status].label} ("${status}") and its content is read-only until the run finishes. ` +
+          `Blocked fields: ${touched.join(', ')}. Send it back for revision to edit it.`,
+        400,
+      )
+    }
+  }
+  if (
+    target === 'qa_passed' &&
+    status !== 'qa_passed' &&
+    !OVERRIDABLE_STATUSES.includes(status as never)
+  ) {
+    throw new APIError(
+      `An article reaches qa_passed only through the QA stage; it cannot be moved there from ${status}.`,
+      400,
+    )
+  }
+  return data
 }
 
 export const invalidateStaleInformationGain: CollectionBeforeChangeHook = ({
   context,
   data,
+  operation,
   originalDoc,
 }) => {
   // A create has nothing scored to invalidate.
-  if (!originalDoc) return data
-  if (persistedDecision(originalDoc) === undefined) return data
+  if (!originalDoc || operation === 'create') return data
   const original = originalDoc as Record<string, unknown>
+  const hasDecision = persistedDecision(originalDoc) !== undefined
+  const demotable = original.status === 'verified' || original.status === 'approved'
+  if (!hasDecision && !demotable) return data
   // A write that authors a *new* verdict owns the group outright — that is the
   // scoring stage re-scoring the draft. Merely carrying a decision is not
   // enough to qualify: Payload refills every field the request omitted from the
@@ -383,12 +442,12 @@ export const invalidateStaleInformationGain: CollectionBeforeChangeHook = ({
   }
 
   const changed = SCORED_CONTENT_FIELDS.filter(
-    (path) => !sameValue(valueAt(data, path), valueAt(original, path)),
+    (path) => hasPath(data, path) && !sameValue(valueAt(data, path), valueAt(original, path)),
   )
   if (changed.length === 0) return data
 
-  data.informationGain = { ...CLEARED_INFORMATION_GAIN }
-  if (original.status === 'verified' && !UNGATED_OVERRIDE_TARGETS.includes(data.status as never)) {
+  if (hasDecision) data.informationGain = { ...CLEARED_INFORMATION_GAIN }
+  if (demotable && !UNGATED_OVERRIDE_TARGETS.includes(data.status as never)) {
     data.status = 'drafted'
     // Why the article moved, for the audit trail and for the notice the review
     // page shows above "Run next stage". Without it `auditArticleChange` falls
@@ -399,7 +458,7 @@ export const invalidateStaleInformationGain: CollectionBeforeChangeHook = ({
     // `gateReadOnlyStatus` (which exempts a write whose context claims
     // actorType pipeline/system) and `gateReviewOverride` (which writes its own
     // reason only into an empty context) read the same slot afterwards. The
-    // demotion branch requires `verified`, so it cannot collide with either —
+    // demotion branch requires `verified` or `approved`, so it cannot collide with either —
     // and no `actorType` is claimed here, so no exemption is opened.
     const ctx = context as { articleAudit?: ArticleAuditContext }
     if (!ctx.articleAudit) {
@@ -433,11 +492,15 @@ export const gateArchivedStatus: CollectionBeforeChangeHook = ({ data, originalD
   if (!originalDoc || originalDoc.archived !== true) return data
   if (data.archived === false) return data
   const status = originalDoc.status as string | undefined
+  const original = originalDoc as Record<string, unknown>
   const changesStatus = typeof data.status === 'string' && data.status !== status
   const schedules = data.publishAt != null && data.publishAt !== originalDoc.publishAt
-  if (!changesStatus && !schedules) return data
+  const changesScored = SCORED_CONTENT_FIELDS.some(
+    (path) => hasPath(data, path) && !sameValue(valueAt(data, path), valueAt(original, path)),
+  )
+  if (!changesStatus && !schedules && !changesScored) return data
   throw new APIError(
-    'This article is archived. Unarchive it before changing its status or scheduling it.',
+    'This article is archived. Unarchive it before editing its content, changing its status, or scheduling it.',
     400,
   )
 }

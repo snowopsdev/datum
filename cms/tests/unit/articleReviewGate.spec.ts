@@ -636,6 +636,11 @@ describe('stale information-gain invalidation', () => {
       (d: Record<string, unknown>) => ((d.body as typeof body).root.children[0].text = 'rewritten'),
     ],
     ['title', (d: Record<string, unknown>) => (d.title = 'A Different Headline')],
+    [
+      'faqItems',
+      (d: Record<string, unknown>) =>
+        (d.faqItems = [{ question: 'Which?', answer: 'A different one.' }]),
+    ],
     ['keyword', (d: Record<string, unknown>) => (d.keyword = 'conical burr grinders')],
     [
       'research.facets',
@@ -679,13 +684,13 @@ describe('stale information-gain invalidation', () => {
     expect(result.status).toBe('verified')
   })
 
-  it('ignores fields the scorer never reads', () => {
+  it('ignores fields the scorer never reads, and ignores FAQ row IDs', () => {
     // Structural QA checks these; the information-gain stage never sees them,
     // so editing one cannot make its verdict wrong. See SCORED_CONTENT_FIELDS.
     const data = verifiedDoc()
     data.titleTag = 'Best Burr Grinders (2027)'
     data.metaDescription = 'A better guide.'
-    data.faqItems = [{ question: 'Which?', answer: 'A different one.' }]
+    data.faqItems = [{ id: 'new-row-id', question: 'Which?', answer: 'This one.' }] as never
     const result = run(data as unknown as Record<string, unknown>, verifiedDoc())
     expect(summaryOf(result)).toEqual(PASS_SUMMARY)
     expect(result.status).toBe('verified')
@@ -695,6 +700,7 @@ describe('stale information-gain invalidation', () => {
     expect([...SCORED_CONTENT_FIELDS]).toEqual([
       'title',
       'body',
+      'faqItems',
       'keyword',
       'research.snapshot',
       'research.queryCluster',
@@ -765,6 +771,57 @@ describe('stale information-gain invalidation', () => {
     const result = run(data as unknown as Record<string, unknown>, verifiedDoc())
     expect(result.status).toBe('drafted')
     expect(summaryOf(result)).toEqual(CLEARED_INFORMATION_GAIN)
+  })
+
+  it('sends an approved article whose scored text changed back to drafted', () => {
+    // Approved but edited is no longer the piece that was approved, and it
+    // would otherwise go out on its schedule.
+    const original = { ...verifiedDoc(), status: 'approved' }
+    const data = { ...verifiedDoc(), status: 'approved' }
+    data.title = 'A Different Headline'
+    const result = run(data as unknown as Record<string, unknown>, original)
+    expect(result.status).toBe('drafted')
+    expect(summaryOf(result)).toEqual(CLEARED_INFORMATION_GAIN)
+  })
+
+  it('leaves an untouched overridden article alone when unarchived, with its unarchive audit context intact', () => {
+    // An approved article without a scoring decision (e.g. a justified override)
+    // that was archived and restored without edits stays approved and keeps its
+    // caller-supplied `article_unarchived` audit context.
+    const original = {
+      ...scoredContent(),
+      status: 'approved',
+      archived: true,
+      informationGain: { decision: null },
+    }
+    const context: Record<string, unknown> = {
+      articleAudit: { event: 'article_unarchived', summary: 'Article unarchived' },
+    }
+    const result = invalidateStaleInformationGain({
+      data: { ...original, archived: false },
+      originalDoc: original,
+      operation: 'update',
+      req: { user: null },
+      context,
+    } as never) as Record<string, unknown>
+    expect(result.status).toBe('approved')
+    expect((context.articleAudit as ArticleAuditContext).event).toBe('article_unarchived')
+  })
+
+  it('demotes to drafted if an archived verified or approved article is edited in the same write as unarchiving', () => {
+    for (const status of ['verified', 'approved'] as const) {
+      for (const ig of [
+        { label: 'PASS', value: { ...PASS_SUMMARY }, cleared: CLEARED_INFORMATION_GAIN },
+        { label: 'null', value: { decision: null }, cleared: { decision: null } },
+      ] as const) {
+        const original = { ...scoredContent(), status, archived: true, informationGain: { ...ig.value } }
+        const data = { ...scoredContent(), status, archived: false, informationGain: { ...ig.value } }
+        ;(data.body as typeof body).root.children[0].text = 'rewritten'
+        const result = run(data as unknown as Record<string, unknown>, original)
+        expect(result.status, `${status} (${ig.label})`).toBe('drafted')
+        expect(summaryOf(result), `${status} (${ig.label})`).toEqual(ig.cleared)
+      }
+    }
   })
 
   it('keeps the target of an edit that already sends the article backwards', () => {
@@ -993,6 +1050,21 @@ describe('archived articles refuse status and schedule changes', () => {
   it('refuses scheduling while archived', () => {
     expect(() =>
       hook({ publishAt: '2099-01-01T09:00:00.000Z' }, { archived: true, status: 'approved' }),
+    ).toThrow(/archived/)
+  })
+
+  it('refuses scored-content edits while archived', () => {
+    expect(() =>
+      hook(
+        { status: 'verified', title: 'edited while archived' },
+        { archived: true, status: 'verified', title: 'original' },
+      ),
+    ).toThrow(/archived/)
+    expect(() =>
+      hook(
+        { status: 'approved', faqItems: [{ question: 'Q?', answer: 'Edited' }] },
+        { archived: true, status: 'approved', faqItems: [{ question: 'Q?', answer: 'Original' }] },
+      ),
     ).toThrow(/archived/)
   })
 

@@ -3,7 +3,7 @@
 ## Package manager
 
 - Use npm workspaces with Node 22.22.2+: `npm install`, `npm run dev`, `npm test`.
-- `npm test --workspace cms` runs CMS integration and E2E tests; use `npm run test:int --workspace cms` for integration only.
+- `npm test --workspace cms` runs CMS unit, integration and E2E tests; `npm run test:unit --workspace cms` runs the DB-free specs (no Postgres needed), `npm run test:int --workspace cms` the Postgres-backed ones.
 - CMS E2E starts an npm dev server by default. For an existing server, use `TEST_BASE_URL=http://127.0.0.1:3000 npm run test:e2e --workspace cms`.
 
 ## Project map
@@ -18,7 +18,8 @@
 ```bash
 npm run typecheck                    # both workspaces
 npm run lint                         # CMS
-npm test                             # pipeline unit + CMS integration
+npm test                             # pipeline + CMS unit + CMS integration
+npm run test:unit --workspace cms    # CMS specs that need no database
 npm run generate:types --workspace cms
 npm run jobs:run --workspace cms     # production content worker
 ```
@@ -28,6 +29,7 @@ npm run jobs:run --workspace cms     # production content worker
 | Task | Command |
 |---|---|
 | CMS lint | `npm exec --workspace cms -- eslint src/path/to/file.ts` |
+| CMS unit test (no DB) | `npm run test:unit --workspace cms -- tests/unit/file.spec.ts` |
 | CMS integration test | `npm run test:int --workspace cms -- tests/int/file.int.spec.ts` |
 | Pipeline test | `npx tsx --test pipeline/test/file.test.ts` |
 | Typecheck | No reliable file-only command; use the CMS or pipeline workspace typecheck script |
@@ -43,7 +45,7 @@ npm run jobs:run --workspace cms     # production content worker
 - After collection schema changes, regenerate and commit `cms/src/payload-types.ts` and add a migration.
 - Next loads `cms/.env`; the pipeline loads `cms/.env` then root `.env`. Shell variables win.
 - Use a per-worktree database for schema work. Decline dev-push prompts that would drop another branch's tables.
-- Integration tests need a migration-built database because Payload dev push is disabled under Vitest.
+- Integration tests need a migration-built database because Payload dev push is disabled under Vitest. A spec that boots Payload, touches Postgres or runs a CLI goes in `cms/tests/int/`; everything else goes in `cms/tests/unit/`.
 - The CMS test suites refuse to start unless the `DATABASE_URL` database name contains `test` (e.g. `datum_test`), or `DATUM_TEST_DATABASE_OK=true` is set. They rewrite workspace state and add append-only rows, and `cms/.env` is loaded by default. Never opt in on a database you care about.
 - Preserve append-only audit and information-gain records and the review gates in `articleReviewGate.ts`.
 - Mock mode is the local default. Do not trigger paid APIs unless the task explicitly requires live mode.

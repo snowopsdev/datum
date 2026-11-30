@@ -88,12 +88,15 @@ export async function loadContentPage(
   const filters = ['you', 'working', 'done'] as const
   const totals = await Promise.all([
     ...filters.map((filter) =>
-      req.payload.count({
-        collection: 'articles',
-        user: req.user,
-        overrideAccess: false,
-        where: { and: [active, whereForFilter(filter, activeIds)] },
-      }),
+      // Nothing is on a run: "In progress" is empty without asking.
+      filter === 'working' && activeIds.length === 0
+        ? { totalDocs: 0 }
+        : req.payload.count({
+            collection: 'articles',
+            user: req.user,
+            overrideAccess: false,
+            where: { and: [active, whereForFilter(filter, activeIds)] },
+          }),
     ),
     req.payload.count({
       collection: 'articles',

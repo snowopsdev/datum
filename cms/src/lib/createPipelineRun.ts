@@ -21,6 +21,9 @@ export interface CreatePipelineRunInput {
   articleIds?: number[]
 }
 
+/** The most articles one `selected` run may carry; the run row's `requestedCount` ceiling. */
+export const MAX_SELECTED_RUN_ARTICLES = 50
+
 export class ActivePipelineRunError extends Error {
   constructor(readonly runId: string) {
     super(`Run ${runId} is already in progress.`)
@@ -136,6 +139,13 @@ export async function createPipelineRun(
   user: TypedUser,
   input: CreatePipelineRunInput,
 ): Promise<void> {
+  // Refused rather than clamped: a clamped `requestedCount` beside the full
+  // `articles` list would make the run row disagree with itself.
+  if ((input.articleIds?.length ?? 0) > MAX_SELECTED_RUN_ARTICLES) {
+    throw new Error(
+      `A run can carry at most ${MAX_SELECTED_RUN_ARTICLES} articles; select fewer and run them in batches.`,
+    )
+  }
   await withRunCreationLock(payload, user, async (req) => {
     // Recheck overlap under the creation lock using this transaction. An
     // earlier UI/queue check can race another request that has not committed.
@@ -144,20 +154,20 @@ export async function createPipelineRun(
       if (activeRunId) throw new ArticleInActiveRunError(activeRunId, input.articleIds.length)
     }
 
-    const active = await findActiveRun(payload, req)
     // Runs started by creating a piece or approving a brief are implicit —
     // nobody is watching a button — so two in a row must queue, not fail. The
     // job task already serialises on the `content-pipeline` concurrency key,
     // so queued runs execute one at a time. A discovery run keeps the
     // one-at-a-time rule too: it creates articles, and two at once would
     // double-buy topics.
-    if (active && input.source !== 'selected') {
-      throw new ActivePipelineRunError(active.runId)
+    if (input.source !== 'selected') {
+      const active = await findActiveRun(payload, req)
+      if (active) throw new ActivePipelineRunError(active.runId)
     }
 
     const requestedCount =
       input.source === 'selected'
-        ? Math.max(1, Math.min(50, input.articleIds?.length ?? 0))
+        ? Math.max(1, input.articleIds?.length ?? 0)
         : Math.max(1, Math.min(5, input.count))
     await payload.create({
       collection: 'pipeline-runs',

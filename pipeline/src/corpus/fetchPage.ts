@@ -108,6 +108,7 @@ type Cleared = { allowed: true; host: string; addresses: ResolvedAddress[] }
 async function guardTarget(
   url: string,
   lookupImpl: LookupFn,
+  signal: AbortSignal,
 ): Promise<Cleared | { allowed: false; refusal: Refusal }> {
   const refuse = (status: 'skipped' | 'failed', reason: string) =>
     ({ allowed: false, refusal: { status, reason } }) as const
@@ -126,8 +127,11 @@ async function guardTarget(
 
   let resolved: ResolvedAddress[]
   try {
-    resolved = await lookupImpl(host)
+    // A resolver that never answers must not outlive the page's deadline.
+    resolved = await untilAborted(lookupImpl(host), signal)
   } catch (error) {
+    // The deadline (or the run) ended, not the host: let `fetchPage` say so.
+    if (signal.aborted) throw error
     const message = (error as { message?: string })?.message ?? 'lookup failed'
     return refuse('failed', `dns lookup failed: ${message}`)
   }
@@ -138,6 +142,25 @@ async function guardTarget(
     return refuse('skipped', 'private address')
   }
   return { allowed: true, host, addresses: resolved }
+}
+
+/** `promise`, or a rejection as soon as `signal` aborts, whichever comes first. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
 }
 
 /**
@@ -329,6 +352,8 @@ export async function fetchPage(
      * Never called in mock mode, where there is no markup to offer.
      */
     onHtml?: (html: string) => void
+    /** The run's signal: aborting it cancels the lookup and request like the timeout does. */
+    signal?: AbortSignal
   } = {},
 ): Promise<FetchedPage> {
   const now = opts.now ?? (() => new Date())
@@ -365,6 +390,7 @@ export async function fetchPage(
   const userAgent = opts.userAgent?.trim() || USER_AGENT
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+  const signal = opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal
   // One per hop; torn down together once the page is read or given up on.
   const dispatchers: PinnedDispatcher[] = []
   try {
@@ -372,7 +398,7 @@ export async function fetchPage(
     for (let hop = 0; ; hop += 1) {
       // A refusal on a later hop reads differently from one on the URL we were
       // handed, so the reason says which it was and `finalUrl` names the hop.
-      const guard = await guardTarget(target, lookupImpl)
+      const guard = await guardTarget(target, lookupImpl, signal)
       if (!guard.allowed) {
         const { status, reason } = guard.refusal
         return failure(
@@ -388,7 +414,7 @@ export async function fetchPage(
       const init: CrawlRequestInit = {
         headers: { 'User-Agent': userAgent, Accept: 'text/html,application/xhtml+xml' },
         redirect: 'manual',
-        signal: controller.signal,
+        signal,
       }
       let doFetch: CrawlTransport['fetch'] | undefined = opts.fetchImpl
       if (!doFetch) {
@@ -453,6 +479,7 @@ export async function fetchPage(
       }
     }
   } catch (error) {
+    if (signal.aborted) return failure('failed', opts.signal?.aborted ? 'aborted' : 'timeout')
     const err = error as { name?: string; message?: string }
     return failure(
       'failed',

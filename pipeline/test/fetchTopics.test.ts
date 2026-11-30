@@ -10,11 +10,12 @@ import { fetchTopics } from '../src/fetchTopics'
 it('creates the requested number of unique topics with the selected template', async () => {
   const keywords = ['already exists', 'first new topic', 'second new topic']
   const created: Array<Record<string, unknown>> = []
+  const existing = [{ id: 9, keyword: 'already exists' }]
   const payload = {
-    find: async ({ where }: { where: { keyword: { in: string[] } } }) => ({
-      docs: where.keyword.in.includes('already exists')
-        ? [{ id: 9, keyword: 'already exists' }]
-        : [],
+    find: async ({ where }: { where?: { keyword?: { in?: string[] } } }) => ({
+      docs: where?.keyword?.in
+        ? existing.filter((row) => where.keyword!.in!.includes(row.keyword))
+        : existing,
     }),
     create: async ({ data }: { data: Record<string, unknown> }) => {
       created.push(data)
@@ -127,4 +128,38 @@ it('creates each topic through the run fence, and stops when it refuses', async 
   )
   assert.deepEqual(created, ['first topic'])
   assert.deepEqual(requests, [fence.req])
+})
+
+it('treats two spellings of one keyword as one topic, and matches differently cased DB rows', async () => {
+  const created: string[] = []
+  const stored = [{ id: 5, keyword: 'Milk Frother' }]
+  const ctx = {
+    tenant: emptyTenantContext(),
+    runId: 'dedupe',
+    mode: 'mock' as const,
+    payload: {
+      // Simulate Postgres's case-sensitive `WHERE keyword IN (...)`: if
+      // `fetchTopics` passes a case-sensitive `in` filter, `'Milk Frother'`
+      // will NOT be returned for `'milk frother'` and the test will fail.
+      find: async ({ where }: { where?: { keyword?: { in?: string[] } } }) => ({
+        docs: where?.keyword?.in
+          ? stored.filter((row) => where.keyword!.in!.includes(row.keyword))
+          : stored,
+      }),
+      create: async ({ data }: { data: { keyword: string } }) => {
+        created.push(data.keyword)
+        return { id: created.length + 20 }
+      },
+    } as unknown as Payload,
+    ahrefs: {
+      contentGapKeywords: async () => [
+        { keyword: 'Espresso Grinder', volume: 900, difficulty: 1, bestCompetitorPosition: 1 },
+        { keyword: 'espresso grinder', volume: 800, difficulty: 1, bestCompetitorPosition: 2 },
+        { keyword: 'milk frother', volume: 700, difficulty: 1, bestCompetitorPosition: 3 },
+      ],
+    } as unknown as AhrefsClient,
+  }
+  const result = await fetchTopics(ctx, { count: 3, templateId: 1 })
+  assert.deepEqual(created, ['Espresso Grinder'])
+  assert.deepEqual(result.skippedIds, [5])
 })

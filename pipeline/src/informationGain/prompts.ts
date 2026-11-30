@@ -53,13 +53,13 @@ const facetBrief = (facets: Facet[]): { id: string; label: string; description: 
 export function draftClaimUser(
   article: { keyword: string; title: string | null },
   facets: Facet[],
-  plainText: string,
+  draftText: string,
 ): string {
   return [
     `Query: "${article.keyword}"`,
     `Draft: ${article.title ?? '(untitled)'}`,
     `Facets:\n${JSON.stringify(facetBrief(facets))}`,
-    `Draft text:\n${plainText}`,
+    `Draft text:\n${draftText}`,
   ].join('\n\n')
 }
 

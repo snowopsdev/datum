@@ -98,14 +98,19 @@ export async function executeContentRun(
       }
     }
 
-    await writeRunning({ articles: articleIds })
+    // A selected run's articles were attached when it was created; only a
+    // discovery run has a list to record.
+    if (run.source !== 'selected') await writeRunning({ articles: articleIds })
 
     const result = await runPipeline(stageContext, {
       articleIds,
       signal: heartbeat.signal,
       commitArticle: heartbeat.commit,
     })
-    await writeRunning({ ...settledRunData(result), articles: articleIds })
+    await writeRunning({
+      ...settledRunData(result),
+      ...(run.source === 'selected' ? {} : { articles: articleIds }),
+    })
     return result
   } catch (error) {
     const errorSummary = safeRunError(error)

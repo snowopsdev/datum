@@ -41,11 +41,13 @@ const updateMock = vi.fn(
 // and globals, and `createPipelineRun` opens a Postgres transaction and takes an
 // advisory lock. `ActivePipelineRunError` is kept real (importOriginal) because
 // `actions.ts` branches on `instanceof`.
-const { createPipelineRunMock, loadWorkspaceSetupMock, revalidatePathMock } = vi.hoisted(() => ({
-  createPipelineRunMock: vi.fn(),
-  loadWorkspaceSetupMock: vi.fn(),
-  revalidatePathMock: vi.fn(),
-}))
+const { createPipelineRunMock, loadWorkspaceSetupMock, readAuditDetailsMock, revalidatePathMock } =
+  vi.hoisted(() => ({
+    createPipelineRunMock: vi.fn(),
+    loadWorkspaceSetupMock: vi.fn(),
+    readAuditDetailsMock: vi.fn(),
+    revalidatePathMock: vi.fn(),
+  }))
 
 vi.mock('next/headers', () => ({ headers: vi.fn(async () => new Headers()) }))
 vi.mock('next/cache', () => ({ revalidatePath: revalidatePathMock }))
@@ -53,6 +55,7 @@ vi.mock('@/lib/loadWorkspaceReadiness', () => ({
   loadWorkspaceSetup: loadWorkspaceSetupMock,
   loadActiveAudienceOptions: vi.fn(async () => []),
 }))
+vi.mock('@/lib/readAuditDetails', () => ({ readAuditDetails: readAuditDetailsMock }))
 vi.mock('@/lib/createPipelineRun', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/createPipelineRun')>()
   return { ...actual, createPipelineRun: createPipelineRunMock }
@@ -1048,5 +1051,17 @@ describe('archiving and unarchiving a published piece purges its public page', (
     updateMock.mockResolvedValue({ id: 1, status: 'approved', slug: 'cold-brew' } as never)
     await archiveArticleAction(1)
     expect(purged().filter((path) => path.startsWith('/articles/'))).toEqual([])
+  })
+})
+
+describe('auditDetailsAction', () => {
+  it('rejects anonymous callers before reading article or event data', async () => {
+    const { auditDetailsAction } = await import('@/components/ops/auditActions')
+    authMock.mockResolvedValueOnce({ user: null } as never)
+    expect(await auditDetailsAction({ articleId: 1, kind: 'cost', recordId: 1 })).toEqual({
+      ok: false,
+      error: 'Sign in to read evidence.',
+    })
+    expect(readAuditDetailsMock).not.toHaveBeenCalled()
   })
 })

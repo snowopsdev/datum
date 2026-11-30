@@ -447,3 +447,42 @@ test('buildPrompt names the markdown subset the page renders', () => {
   assert.match(output, /\[descriptive anchor\]\(https:\/\/example\.com\)/)
   assert.match(output, /No tables, images, HTML/)
 })
+
+test('the template required sections reach the writer even when there is no brief', () => {
+  const required = { ...template, requiredSections: [{ heading: ' Steps ' }, { heading: 'FAQ' }] }
+  const prompt = buildPrompt(makeArticle(baseResearch), required, null, emptyTenantContext())
+  assert.match(prompt, /## Required sections\n[^\n]*\n- Steps\n- FAQ\n/)
+  assert.doesNotMatch(
+    buildPrompt(makeArticle(baseResearch), template, null, emptyTenantContext()),
+    /## Required sections/,
+    'no heading for a template that requires none',
+  )
+})
+
+test('a bank with nothing citable on the web today asks for no evidence refs', () => {
+  const [, , salesOnly, incomplete] = EVIDENCE_BANK_FIXTURE.verifiedClaims
+  const nothingCitable: TenantContext = {
+    ...namedOnly(),
+    evidenceBank: {
+      verifiedClaims: [salesOnly, incomplete],
+      facts: [],
+      rejectedClaims: EVIDENCE_BANK_FIXTURE.rejectedClaims,
+    },
+  }
+  const refInstruction = /e\.g\. \[E3\]/
+  assert.doesNotMatch(
+    buildPrompt(makeArticle(baseResearch), template, null, nothingCitable),
+    refInstruction,
+  )
+  assert.match(buildPrompt(makeArticle(baseResearch), template, null, withBank()), refInstruction)
+  const factsOnly: TenantContext = {
+    ...namedOnly(),
+    evidenceBank: { verifiedClaims: [], facts: EVIDENCE_BANK_FIXTURE.facts, rejectedClaims: [] },
+  }
+  assert.match(buildPrompt(makeArticle(baseResearch), template, null, factsOnly), refInstruction)
+})
+
+test('the writer is not asked for an ogImage it would have to invent', () => {
+  const prompt = buildPrompt(makeArticle(baseResearch), template, null, emptyTenantContext())
+  assert.doesNotMatch(prompt, /ogImage/)
+})

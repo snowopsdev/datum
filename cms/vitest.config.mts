@@ -5,9 +5,8 @@ import tsconfigPaths from 'vite-tsconfig-paths'
 export default defineConfig({
   plugins: [tsconfigPaths(), react()],
   test: {
-    // Most suites are database or pure-function tests. The component suites
-    // opt into a DOM with a `// @vitest-environment jsdom` first line, so the
-    // other files do not each pay for building one.
+    // Postgres/Payload/CLI-backed suites only; DB-free specs (pure functions,
+    // stubbed server actions, jsdom components) run from `vitest.unit.config.mts`.
     environment: 'node',
     setupFiles: ['./vitest.setup.ts'],
     include: ['tests/int/**/*.int.spec.ts'],

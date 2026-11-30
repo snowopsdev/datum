@@ -34,9 +34,9 @@ function parseGenerated(json: unknown): GeneratedArticle {
       throw new Error(`generate output missing string field "${field}"`)
     }
   }
-  // `ogImage` is asked for but not required: the model has no real image to
-  // point at, so the only way it can satisfy a hard requirement is to invent a
-  // URL, and a fabricated image link is worse than an absent one. Structural QA
+  // `ogImage` is neither asked for nor required: the model has no real image to
+  // point at, so the only way it can supply one is to invent a URL, and a
+  // fabricated image link is worse than an absent one. Structural QA
   // does not require it either (see `structuralChecks.ts`), so the two agree.
   if (typeof record.ogImage !== 'string') record.ogImage = ''
   if (!Array.isArray(record.faqItems)) throw new Error('generate output missing faqItems array')

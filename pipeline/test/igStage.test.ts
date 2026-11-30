@@ -404,6 +404,31 @@ test('firstPartyMatches ignores fragments too short to identify a claim', () => 
   assert.equal(firstPartyMatches(claims, []).size, 0)
 })
 
+test('firstPartyMatches pairs a short claim through its verbatim excerpt', () => {
+  // The paraphrase is under the 40-character floor; the excerpt the extractor
+  // quoted from the same cited sentence is long enough to identify it.
+  const cited = {
+    ref: 'E2',
+    excerpt: 'Shots pulled at 9 bar ran 28 seconds on average in our test.',
+  }
+  const claim = draftClaim({
+    id: 'c1',
+    text: 'Shots ran 28 seconds.',
+    excerpt: 'ran 28 seconds on average',
+  })
+  assert.deepEqual([...firstPartyMatches([claim], [cited])], [['c1', 'E2']])
+  assert.equal(
+    firstPartyMatches([{ ...claim, excerptFound: false }], [cited]).size,
+    0,
+    'an excerpt not found in the draft is not a quote of it',
+  )
+  assert.equal(
+    firstPartyMatches([{ ...claim, excerpt: '28 seconds' }], [cited]).size,
+    0,
+    'a fragment under 20 characters identifies nothing',
+  )
+})
+
 test('firstPartyMatches tolerates punctuation and case differing between the two', () => {
   const claims = [
     draftClaim({
@@ -427,7 +452,10 @@ test('a first-party outcome is verified, first-party sourced, and says it skippe
   assert.equal(outcome.sourceQuality, 1)
   assert.equal(outcome.contradictionProbability, 0)
   assert.equal(outcome.evidence[0].sourceKind, 'first_party_dataset')
-  assert.match(String(outcome.verifierNotes), /evidence-bank entry E1; not sent to the web verifier/)
+  assert.match(
+    String(outcome.verifierNotes),
+    /evidence-bank entry E1; not sent to the web verifier/,
+  )
 })
 
 test('a first-party claim the evidence bank backs clears the first-party gate', () => {
@@ -438,7 +466,12 @@ test('a first-party claim the evidence bank backs clears the first-party gate', 
   })
   const recordWith = (verification: ReturnType<typeof unverifiedOutcome>) =>
     buildClaimRecord(
-      { claim, judge: deriveJudgeSignals(judgeReply(), cluster), intraDocumentNovelty: 1, verification },
+      {
+        claim,
+        judge: deriveJudgeSignals(judgeReply(), cluster),
+        intraDocumentNovelty: 1,
+        verification,
+      },
       DEFAULT_POLICY,
     )
   const banked = recordWith(firstPartyOutcome('E1', claim.text))
@@ -454,4 +487,91 @@ test('a first-party claim the evidence bank backs clears the first-party gate', 
       (r) => r.policy === 'FIRST_PARTY_MEASUREMENT_PRESENT',
     ),
   )
+})
+
+/**
+ * The extractor reads the draft as markdown (so it can name each `##` heading)
+ * and sometimes quotes it verbatim, emphasis markers included. The excerpt
+ * check runs against plain text, where `**` is gone; the stage falls back to
+ * the markdown it sent, so such a quote still counts as found — and a found
+ * excerpt is what lets an evidence-bank citation back the claim.
+ */
+test('informationGainStage: an excerpt quoting markdown emphasis still counts as found', async () => {
+  const { informationGainStage } = await import('../src/informationGain/index')
+  const { markdownToLexical } = await import('../src/richtext')
+  const sentence = 'Beans roasted within 14 days extract more evenly in our tests.'
+  const created: Array<{ collection: string; data: Record<string, unknown> }> = []
+  const reply = (json: unknown) => ({
+    json,
+    provider: 'mock',
+    model: 'mock',
+    usage: { inputTokens: 0, outputTokens: 0, webSearchRequests: 0 },
+  })
+  const ctx = {
+    payload: {
+      create: async (args: { collection: string; data: Record<string, unknown> }) => {
+        created.push(args)
+        return { id: created.length }
+      },
+      find: async ({ collection }: { collection: string }) =>
+        collection === 'corpus-snapshots'
+          ? { docs: [{ id: 41, status: 'complete', baselineClaims: [], pages: [] }] }
+          : { docs: [] },
+    },
+    runId: 'ig-markdown',
+    mode: 'mock',
+    models: { claimExtraction: 'm', informationGainJudge: 'm', evidenceVerification: 'm' },
+    policy: { policy: DEFAULT_POLICY, version: 'test', sources: {} },
+    evidenceSources: [],
+    tenant: null,
+    llm: {
+      async completeJSON(stage: string) {
+        if (stage === 'informationGainJudge') {
+          return reply({
+            claims: [
+              {
+                claimId: 'c001',
+                ...judgeReply({ closestBaselineClaimId: null, relevanceByQuery: {} }),
+              },
+            ],
+          })
+        }
+        if (stage !== 'claimExtraction') return reply({ claims: [] })
+        return reply({
+          claims: [
+            {
+              // Under the paraphrase floor, so only the excerpt can match the citation.
+              text: 'Fresh beans extract evenly.',
+              type: 'factual',
+              excerpt: 'Beans roasted **within 14 days** extract more evenly in our tests.',
+              section: 'Freshness',
+              facetId: null,
+              entities: [],
+              values: ['14 days'],
+              restatesClaimIndex: null,
+            },
+          ],
+        })
+      },
+    },
+  }
+  const article = {
+    id: 9,
+    keyword: 'fresh espresso beans',
+    title: 'Fresh beans',
+    status: 'qa_passed',
+    body: markdownToLexical(
+      '## Freshness\n\nBeans roasted **within 14 days** extract more evenly in our tests.',
+    ),
+    research: { snapshot: 41, facets: [], queryCluster: [] },
+    evidenceCitations: [{ ref: 'E1', excerpt: sentence }],
+  }
+
+  await informationGainStage.run(article as never, ctx as never)
+
+  const run = created.find((row) => row.collection === 'information-gain-runs')
+  assert.ok(run, 'the stage writes its run row')
+  const [claim] = run.data.claims as ClaimRecord[]
+  assert.equal(claim.excerpt, 'Beans roasted **within 14 days** extract more evenly in our tests.')
+  assert.equal(claim.evidence[0]?.qualitySource, 'evidence-bank')
 })

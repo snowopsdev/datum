@@ -16,14 +16,18 @@ export async function readAuditDetails(
   ) {
     return { ok: false, error: 'Invalid evidence reference.' }
   }
-  await payload.findByID({
+  // The article gate: the caller must be able to read the article the record
+  // belongs to. A deleted or unreadable article is a missing record, not a 500.
+  const article = await payload.findByID({
     collection: 'articles',
     id: input.articleId,
     depth: 0,
     select: { status: true },
     user,
     overrideAccess: false,
+    disableErrors: true,
   })
+  if (!article) return { ok: false, error: 'Evidence not found.' }
   const where: Where = {
     and: [{ id: { equals: input.recordId } }, { article: { equals: input.articleId } }],
   }

@@ -81,7 +81,7 @@ export type PositioningSectionProps = {
   disabled: boolean
 }
 
-export function CoreSection({ content, onChange, disabled }: PositioningSectionProps) {
+function CoreSection({ content, onChange, disabled }: PositioningSectionProps) {
   const set = (patch: Partial<PositioningContent>) => onChange({ ...content, ...patch })
   return (
     <>
@@ -132,7 +132,7 @@ export function CoreSection({ content, onChange, disabled }: PositioningSectionP
   )
 }
 
-export function FrameSection({ content, onChange, disabled }: PositioningSectionProps) {
+function FrameSection({ content, onChange, disabled }: PositioningSectionProps) {
   const set = (patch: Partial<PositioningContent>) => onChange({ ...content, ...patch })
   return (
     <>
@@ -158,7 +158,7 @@ export function FrameSection({ content, onChange, disabled }: PositioningSection
   )
 }
 
-export function CoreClaimsSection({ content, onChange, disabled }: PositioningSectionProps) {
+function CoreClaimsSection({ content, onChange, disabled }: PositioningSectionProps) {
   return (
     <RowsEditor
       id="pos-claims"
@@ -194,7 +194,7 @@ export function CoreClaimsSection({ content, onChange, disabled }: PositioningSe
   )
 }
 
-export function PillarsSection({ content, onChange, disabled }: PositioningSectionProps) {
+function PillarsSection({ content, onChange, disabled }: PositioningSectionProps) {
   return (
     <RowsEditor
       id="pos-pillars"
@@ -235,7 +235,7 @@ export function PillarsSection({ content, onChange, disabled }: PositioningSecti
   )
 }
 
-export function IdentitySection({ content, onChange, disabled }: PositioningSectionProps) {
+function IdentitySection({ content, onChange, disabled }: PositioningSectionProps) {
   const set = (patch: Partial<PositioningContent>) => onChange({ ...content, ...patch })
   return (
     <>
@@ -269,7 +269,7 @@ export function IdentitySection({ content, onChange, disabled }: PositioningSect
   )
 }
 
-export function LanguageSection({ content, onChange, disabled }: PositioningSectionProps) {
+function LanguageSection({ content, onChange, disabled }: PositioningSectionProps) {
   return (
     <>
       <RowsEditor
@@ -360,7 +360,7 @@ export function LanguageSection({ content, onChange, disabled }: PositioningSect
   )
 }
 
-export function OpenRulingsSection({ content, onChange, disabled }: PositioningSectionProps) {
+function OpenRulingsSection({ content, onChange, disabled }: PositioningSectionProps) {
   return (
     <RowsEditor
       id="pos-rulings"

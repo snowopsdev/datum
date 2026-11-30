@@ -70,6 +70,24 @@ describe('createAhrefsClient', () => {
     assert.deepEqual(injected(client, 'competitorDomains'), ['envrival.example', 'other.example'])
   })
 
+  it('reports no content gaps, and calls nothing, when the workspace has no competitors', async () => {
+    config.ahrefsApiKey = 'key-present'
+    const profile = resolveWorkspaceProfile({ targetDomain: 'acme.example', competitors: [] }, {})
+    const client = createAhrefsClient('live', profile)
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async () => {
+      calls += 1
+      throw new Error('no request expected')
+    }) as typeof fetch
+    try {
+      assert.deepEqual(await client.contentGapKeywords(), [])
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+    assert.equal(calls, 0)
+  })
+
   it('refuses to report content gaps in live mode with no target domain', async () => {
     config.ahrefsApiKey = 'key-present'
     delete process.env.TARGET_DOMAIN

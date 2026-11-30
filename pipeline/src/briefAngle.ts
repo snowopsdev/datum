@@ -71,15 +71,20 @@ export function buildBriefAnglePrompt(input: BriefAngleInput): { system: string;
 
 /**
  * A pain statement reduced to its words. The prompt renders each pain with a
- * full stop and a confidence tag ("Wasting beans. [hypothesis]"), so a model
- * that copies it verbatim copies both; quotes and spacing drift too.
+ * full stop, a confidence tag, and its evidence refs ("Wasting beans.
+ * [hypothesis] (evidence: R1)"), so a model that copies it verbatim copies all
+ * three; quotes and spacing drift too.
  */
 const painKey = (text: string): string =>
   text
+    .replace(/\s*\(evidence:.*\)\s*$/i, '')
     .replace(/\[[^\]]*\]\s*$/, '')
     .replace(/^["'“”‘’\s]+|["'“”‘’\s.!?]+$/g, '')
     .replace(/\s+/g, ' ')
     .toLowerCase()
+
+/** A gap label as the model may echo it: trimmed, whitespace-collapsed, lower-cased. */
+const gapKey = (label: string): string => label.trim().replace(/\s+/g, ' ').toLowerCase()
 
 /**
  * Read a model reply into angle options. Never throws.
@@ -98,6 +103,7 @@ export function parseBriefAngles(
     return []
   }
   const pains = new Map(allowed.pains.map((pain) => [painKey(pain), pain]))
+  const gapLabels = new Map(allowed.gapLabels.map((label) => [gapKey(label), label]))
   return (json.angles as unknown[])
     .flatMap((raw): BriefAngleOption[] => {
       if (!raw || typeof raw !== 'object') return []
@@ -114,8 +120,11 @@ export function parseBriefAngles(
             ? pains.get(painKey(row.pain))
             : undefined
       if (pain === undefined) return []
-      const gaps = row.gaps as unknown[]
-      if (gaps.some((gap) => typeof gap !== 'string' || !allowed.gapLabels.includes(gap))) return []
+      // Gap labels come back as stored, however the model cased or spaced them.
+      const gaps = (row.gaps as unknown[]).map((gap) =>
+        typeof gap === 'string' ? gapLabels.get(gapKey(gap)) : undefined,
+      )
+      if (gaps.some((gap) => gap === undefined)) return []
       // Grounded in at least one thing the workspace or the research knows;
       // otherwise it would outrank the template angle on nothing at all.
       if (pain === null && gaps.length === 0) return []
@@ -127,7 +136,11 @@ export function parseBriefAngles(
 /**
  * Propose angles for one article. Returns no options and a warning, rather than
  * throwing, when the model call fails or nothing in the reply survives parsing.
- * A failed cost-log write is the exception and propagates (`CostLogWriteError`).
+ * A failed cost-log write is the exception and propagates (`CostLogWriteError`),
+ * and so does an aborted run: a lost lease is not a failed suggestion.
+ *
+ * With no audience pain and no research gap there is nothing an option could
+ * rest on — the parser would drop every one — so no call is paid for.
  */
 export async function proposeBriefAngles(
   ctx: StageContext,
@@ -137,6 +150,8 @@ export async function proposeBriefAngles(
   facets: Labelled[],
   gaps: Labelled[],
 ): Promise<{ options: BriefAngleOption[]; warning?: string }> {
+  const pains = (icp?.pains ?? []).map((pain) => pain.statement).filter(Boolean)
+  if (pains.length === 0 && gaps.length === 0) return { options: [] }
   try {
     const result = await completeJSONLogged(
       ctx,
@@ -156,7 +171,7 @@ export async function proposeBriefAngles(
       }),
     )
     const options = parseBriefAngles(result.json, {
-      pains: icp?.pains.map((pain) => pain.statement) ?? [],
+      pains,
       gapLabels: gaps.map((gap) => gap.label),
     })
     return options.length > 0
@@ -166,6 +181,7 @@ export async function proposeBriefAngles(
     // A failed proposal falls back to the template angle; a failed cost row
     // does not, because the call was paid for and nothing recorded it.
     if (error instanceof CostLogWriteError) throw error
+    if (ctx.signal?.aborted) throw error
     return {
       options: [],
       warning: `brief angle: ${error instanceof Error ? error.message : 'suggestion failed'}`,

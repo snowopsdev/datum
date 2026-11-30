@@ -42,8 +42,6 @@ export const auditArticleChange: CollectionAfterChangeHook = async ({
         : 'article_updated')
   const actorType = supplied?.actorType ?? (user ? 'user' : 'system')
   const actor = supplied?.actor ?? auditActor(user)
-  const changedFields = changedFieldsOf(data, previousDoc, operation)
-
   await req.payload.create({
     collection: 'article-audit',
     data: {
@@ -55,7 +53,11 @@ export const auditArticleChange: CollectionAfterChangeHook = async ({
       pipelineRunId: supplied?.pipelineRunId,
       stage: supplied?.stage,
       ...statusTransition,
-      details: supplied?.details ?? { changedFields },
+      // Only computed when nothing was supplied: a pipeline write's details
+      // already say what changed, and diffing a whole article is not free.
+      details: supplied?.details ?? {
+        changedFields: changedFieldsOf(data, previousDoc, operation),
+      },
     },
     overrideAccess: true,
     req,

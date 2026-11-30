@@ -68,13 +68,23 @@ interface Fragment {
   occurrences: Occurrence[]
 }
 
-const articleSet = (f: Fragment): Set<number> => new Set(f.occurrences.map((o) => o.articleId))
-
-const sameArticles = (a: Fragment, b: Fragment): boolean => {
-  const left = articleSet(a)
-  const right = articleSet(b)
-  return left.size === right.size && [...left].every((id) => right.has(id))
+/**
+ * A fragment's article set and a canonical key for it, computed once per
+ * fragment: `collapseFragments` compares every pair of fragments on every
+ * pass, and rebuilding the sets inside that loop dominated its cost.
+ */
+const fragmentArticles = new WeakMap<Fragment, { set: Set<number>; key: string }>()
+const articlesOf = (f: Fragment) => {
+  let entry = fragmentArticles.get(f)
+  if (!entry) {
+    const set = new Set(f.occurrences.map((o) => o.articleId))
+    entry = { set, key: [...set].sort((a, b) => a - b).join(',') }
+    fragmentArticles.set(f, entry)
+  }
+  return entry
 }
+const articleSet = (f: Fragment): Set<number> => articlesOf(f).set
+const sameArticles = (a: Fragment, b: Fragment): boolean => articlesOf(a).key === articlesOf(b).key
 
 /** True when `inner` appears as a contiguous run inside `outer`. */
 const containsRun = (outer: string[], inner: string[]): boolean =>
@@ -106,16 +116,20 @@ function collapseFragments(
       (runsByArticle.get(id) ?? []).some((run) => containsRun(run, words)),
     )
   let rows = [...fragments]
-  for (let merged = true; merged; ) {
+  for (let merged = true; merged;) {
     merged = false
+    const phrases = new Set(rows.map((r) => r.words.join(' ')))
     outer: for (const a of rows) {
       for (const b of rows) {
         if (a === b || b.words.length < 2 || !sameArticles(a, b)) continue
         const overlap = b.words.length - 1
         if (a.words.length < overlap) continue
         if (a.words.slice(-overlap).join(' ') !== b.words.slice(0, overlap).join(' ')) continue
-        const next = { words: [...a.words, b.words[b.words.length - 1]], occurrences: a.occurrences }
-        if (rows.some((r) => r.words.join(' ') === next.words.join(' '))) continue
+        const next = {
+          words: [...a.words, b.words[b.words.length - 1]],
+          occurrences: a.occurrences,
+        }
+        if (phrases.has(next.words.join(' '))) continue
         if (!removedTogether(next.words, articleSet(a))) continue
         rows = [...rows.filter((r) => r !== a && r !== b), next]
         merged = true
@@ -123,16 +137,15 @@ function collapseFragments(
       }
     }
   }
-  return rows.filter(
-    (inner) =>
-      !rows.some(
-        (outer) =>
-          outer !== inner &&
-          outer.words.length > inner.words.length &&
-          containsRun(outer.words, inner.words) &&
-          [...articleSet(inner)].every((id) => articleSet(outer).has(id)),
-      ),
-  )
+  return rows.filter((inner) => {
+    const innerArticles = articleSet(inner)
+    return !rows.some((outer) => {
+      if (outer === inner || outer.words.length <= inner.words.length) return false
+      if (!containsRun(outer.words, inner.words)) return false
+      const outerArticles = articleSet(outer)
+      return [...innerArticles].every((id) => outerArticles.has(id))
+    })
+  })
 }
 export function recurringNotTraits(rows: QaObservation[]): SuggestionCandidate[] {
   const groups = new Map<string, { trait: string; occurrences: Occurrence[] }>()

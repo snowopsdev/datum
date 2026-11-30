@@ -1,10 +1,11 @@
 'use client'
 
 import { useAuth } from '@payloadcms/ui'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+import { stableStringify } from '../../lib/tenant/evidenceBankDiff'
 
 import {
-  changeCountOf,
   changedKeys,
   type CountChanges,
   clearLocalCopy,
@@ -151,9 +152,21 @@ export function useDirtyGuard<T>(options: DirtyGuardOptions<T>): DirtyGuard<T> {
   const [leave, setLeave] = useState<LeaveRequest | null>(null)
   const [leaveSaving, setLeaveSaving] = useState(false)
 
-  const changeCount = changeCountOf(value, live.saved, options.countChanges)
-  const dirty = options.countChanges ? changeCount > 0 : !sameValue(value, live.saved)
-  const changed = dirty ? changedKeys(value, live.saved) : []
+  // Runs on every keystroke, so the form is serialized once per render and the
+  // baseline once per save; per-field differences are only worked out when
+  // the two differ. Same answers as `changeCountOf` and `sameValue`.
+  const valueJson = stableStringify(value)
+  const savedJson = useMemo(() => stableStringify(live.saved), [live.saved])
+  const differs = valueJson !== savedJson
+  const keys = useMemo(
+    () => (differs ? changedKeys(value, live.saved) : []),
+    [differs, value, live.saved],
+  )
+  const changeCount = options.countChanges
+    ? Math.max(0, options.countChanges(value, live.saved))
+    : keys.length
+  const dirty = options.countChanges ? changeCount > 0 : differs
+  const changed = dirty ? keys : []
   const dirtyRef = useRef(dirty)
   const versionRef = useRef(live.version)
   const waitingRef = useRef(false)
@@ -220,7 +233,6 @@ export function useDirtyGuard<T>(options: DirtyGuardOptions<T>): DirtyGuard<T> {
 
   // Mirror the form while it differs from what is saved; drop the copy once it
   // does not. A copy waiting on the person's answer is left alone.
-  const valueJson = JSON.stringify(value)
   const waiting = restore?.kind === 'stale'
   useEffect(() => {
     waitingRef.current = waiting

@@ -852,3 +852,24 @@ describe('crawlTransport', () => {
     }
   })
 })
+
+describe('fetchPage cancellation', () => {
+  it('gives up on a DNS lookup that never answers once the run signal aborts', async () => {
+    const controller = new AbortController()
+    let fetched = false
+    const hang: LookupFn = () => new Promise<ResolvedAddress[]>(() => {})
+    setTimeout(() => controller.abort(new Error('lease lost')), 10)
+    const page = await fetchPage('https://example.com/a', {
+      mock: false,
+      lookupImpl: hang,
+      fetchImpl: (async () => {
+        fetched = true
+        throw new Error('no request expected')
+      }) as typeof fetch,
+      signal: controller.signal,
+    })
+    assert.equal(page.status, 'failed')
+    assert.equal(page.reason, 'aborted')
+    assert.equal(fetched, false)
+  })
+})

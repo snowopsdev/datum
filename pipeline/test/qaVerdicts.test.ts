@@ -194,3 +194,17 @@ test('under a feature rule, an unbacked competitor comparison still only flags',
   const competitor = finding({ status: 'unbacked', kind: 'competitor' })
   assert.equal(decideEvidence({ claims: [competitor], notes: '' }, noRefs, { unbackedFirstPartyFails: true }).passed, true)
 })
+
+test('parseEvidenceCheck spells a ref the way the bank does', () => {
+  const verdict = parseEvidenceCheck({
+    claims: [
+      { excerpt: 'A', kind: 'first_party', status: 'rejected', ref: '[r6]', note: '' },
+      { excerpt: 'B', kind: 'first_party', status: 'backed', ref: ' e1 ', note: '' },
+      { excerpt: 'C', kind: 'first_party', status: 'unbacked', ref: '  ', note: '' },
+    ],
+  })
+  assert.deepEqual(
+    verdict.claims.map((claim) => claim.ref),
+    ['R6', 'E1', null],
+  )
+})

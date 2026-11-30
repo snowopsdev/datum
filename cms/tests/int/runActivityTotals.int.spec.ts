@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { sql } from '@payloadcms/db-postgres'
 import { createLocalReq, getPayload, type Payload, type TypedUser } from 'payload'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
@@ -20,24 +21,18 @@ beforeAll(async () => {
     data: { email: `${runId}@test.local`, password: 'test-password' },
   })
   user = { ...doc, collection: 'users' }
-  for (let start = 0; start < ROWS; start += 40) {
-    await Promise.all(
-      Array.from({ length: Math.min(40, ROWS - start) }, (_, i) =>
-        payload.create({
-          collection: 'cost-log',
-          overrideAccess: true,
-          data: {
-            pipelineRunId: runId,
-            stage: (start + i) % 2 === 0 ? 'generate' : 'factCheck',
-            costUsd: 0.01,
-            inputTokens: 1,
-            outputTokens: 1,
-          },
-        }),
-      ),
-    )
-  }
-}, 120000)
+  // One statement rather than 520 Payload creates: the rows only have to
+  // exist for the aggregate to read, and cost-log has no hooks that matter here.
+  await (
+    payload.db as unknown as { drizzle: { execute: (query: unknown) => Promise<unknown> } }
+  ).drizzle.execute(sql`
+    INSERT INTO cost_log (pipeline_run_id, stage, cost_usd, input_tokens, output_tokens)
+    SELECT ${runId},
+           (CASE WHEN n % 2 = 0 THEN 'generate' ELSE 'factCheck' END)::enum_cost_log_stage,
+           0.01, 1, 1
+    FROM generate_series(1, ${ROWS}::int) AS n
+  `)
+})
 
 afterAll(async () => {
   if (user) await payload.delete({ collection: 'users', id: user.id })

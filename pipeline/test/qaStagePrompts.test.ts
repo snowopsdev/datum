@@ -526,3 +526,54 @@ test('a template that features the company fails a draft on an unbacked claim ab
   const mentioned = await qaStage.run({ ...draft, template: { ...template, companyMentions: 'mention' } } as Article, ctx)
   assert.equal(mentioned.data.qaResults?.evidenceCheck?.passed, true, 'outside feature, unbacked only flags')
 })
+
+test('a ref cited twice is one finding, and a lower-case rejected ref still gets its replacement', async () => {
+  const llm: LlmClient = {
+    async completeJSON(stage: LlmStage) {
+      return {
+        json:
+          stage === 'evidenceCheck'
+            ? {
+                claims: [
+                  {
+                    excerpt: 'We guarantee perfect espresso.',
+                    kind: 'first_party',
+                    status: 'rejected',
+                    ref: 'r6',
+                    note: 'Ruled out.',
+                  },
+                ],
+                notes: '',
+              }
+            : { passed: true, notes: 'fine', sources: [] },
+        provider: 'mock',
+        model: 'mock',
+        usage: { inputTokens: 0, outputTokens: 0, webSearchRequests: 0 },
+      }
+    },
+  }
+  const ctx = {
+    ...ctxWith(llm),
+    tenant: { ...emptyTenantContext('2026-11-30'), evidenceBank: EVIDENCE_BANK_FIXTURE },
+  }
+  const result = await qaStage.run(
+    {
+      ...article('## Steps\nDo the thing.\n## FAQ\nDoes it cost? Sometimes.'),
+      evidenceCitations: [
+        { ref: 'E9', excerpt: 'First.' },
+        { ref: 'e9', excerpt: 'Second.' },
+      ],
+    },
+    ctx,
+  )
+  const claims = (
+    result.data.qaResults as {
+      evidenceCheck: { claims: { ref: string | null; status: string; replacement?: string }[] }
+    }
+  ).evidenceCheck.claims
+  assert.deepEqual(
+    claims.filter((claim) => claim.status === 'unusable').map((claim) => claim.ref),
+    ['E9'],
+  )
+  assert.equal(claims.find((claim) => claim.status === 'rejected')?.replacement, 'E1')
+})

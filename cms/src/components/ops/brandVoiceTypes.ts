@@ -13,7 +13,6 @@ export type BrandVoiceDTO = BrandVoiceContent & {
   onboardingStep: number
   activatedAt: string | null
   activatedBy: string | null
-  sourceFile: { id: number; filename: string; url: string } | null
   updatedAt: string
 }
 

@@ -12,6 +12,8 @@ import {
   type DraftClaim,
 } from '../src/informationGain/lib'
 import { mockFixture } from '../src/fixtures'
+import { draftTexts } from '../src/informationGain'
+import { markdownToLexical } from '../src/richtext'
 
 /** The five facets `facetClusteringFixture` produces, which the draft claims reference. */
 const FACET_IDS = new Set(['f1', 'f2', 'f3', 'f4', 'f5'])
@@ -180,5 +182,41 @@ describe('evidence verification fixture', () => {
         assert.equal(exactness, 1, `${claimId}: ${source}`)
       }
     }
+  })
+})
+
+describe('draftTexts', () => {
+  const generated = mockFixture('generate') as GenerateFixture
+  const article = { body: markdownToLexical(generated.bodyMarkdown), faqItems: generated.faqItems }
+
+  it('sends the extractor the ## headings and the FAQ items', () => {
+    const { prompt } = draftTexts(article)
+    assert.match(prompt, /^## /m, 'body headings survive into the prompt')
+    assert.match(prompt, /^## FAQ$/m)
+    assert.ok(prompt.includes(generated.faqItems[0].question))
+  })
+
+  it('keeps plain text, FAQ included, for the excerpts the mock claims quote', () => {
+    const { plain } = draftTexts(article)
+    assert.doesNotMatch(plain, /^## /m)
+    assert.ok(plain.includes(generated.faqItems[0].answer))
+    const claims = parseDraftClaims(mockFixture('claimExtraction', 'draft'), plain, FACET_IDS)
+    assert.deepEqual(
+      claims.map((claim) => claim.id),
+      Array.from({ length: 13 }, (_, index) => `c${String(index + 1).padStart(3, '0')}`),
+    )
+    assert.deepEqual(
+      claims.filter((claim) => !claim.excerptFound).map((claim) => claim.id),
+      [],
+    )
+  })
+
+  it('scores a body-less draft on its FAQ alone', () => {
+    const { prompt, plain } = draftTexts({
+      body: null,
+      faqItems: [{ question: 'Q1?', answer: 'A1.' }],
+    })
+    assert.equal(plain, 'Q: Q1?\nA: A1.')
+    assert.equal(prompt, '## FAQ\n\nQ: Q1?\nA: A1.')
   })
 })

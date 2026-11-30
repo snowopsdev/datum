@@ -12,7 +12,13 @@ export function getSiteUrl(): string | undefined {
 
 export function getMetadataBase(): URL | undefined {
   const siteUrl = getSiteUrl()
-  return siteUrl ? new URL(siteUrl) : undefined
+  if (!siteUrl) return undefined
+  // A malformed SITE_URL must not take every page's metadata down with it.
+  try {
+    return new URL(siteUrl)
+  } catch {
+    return undefined
+  }
 }
 
 /**

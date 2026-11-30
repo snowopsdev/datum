@@ -12,6 +12,7 @@ import { announceRunQueued } from './runQueued'
 import type { RunStatusDTO } from './boardTypes'
 import { RunStatusPanel } from './RunStatusPanel'
 import { PipelineStepper } from './PipelineStepper'
+import { settle } from './settle'
 import './ops.css'
 
 type Filter = ContentFilter
@@ -130,30 +131,36 @@ export function ContentList({ content, latestRun, mode }: Props) {
   // queue a second run over the top of the first.
   const runnable = articles.filter((a) => a.stalled && picked.has(a.id))
 
+  const showError = (text: string) => setMessage({ ok: false, text })
+
   const remove = () => {
     setMessage(null)
-    startTransition(async () => {
-      const result = await removeTopicsAction(removable.map((a) => a.id))
-      setMessage({ ok: result.ok, text: result.ok ? result.message : result.error })
-      if (result.ok) {
-        setPicked(new Set())
-        router.refresh()
-      }
-    })
+    startTransition(() =>
+      settle(async () => {
+        const result = await removeTopicsAction(removable.map((a) => a.id))
+        setMessage({ ok: result.ok, text: result.ok ? result.message : result.error })
+        if (result.ok) {
+          setPicked(new Set())
+          router.refresh()
+        }
+      }, showError),
+    )
   }
 
   const run = (ids: number[], confirmLiveCost: boolean) => {
     setMessage(null)
     setPendingRun(null)
-    startTransition(async () => {
-      const result = await runSelectedArticlesAction({ articleIds: ids, confirmLiveCost })
-      setMessage({ ok: result.ok, text: result.ok ? result.message : result.error })
-      if (result.ok) {
-        announceRunQueued({ runId: result.runId })
-        setPicked(new Set())
-        router.refresh()
-      }
-    })
+    startTransition(() =>
+      settle(async () => {
+        const result = await runSelectedArticlesAction({ articleIds: ids, confirmLiveCost })
+        setMessage({ ok: result.ok, text: result.ok ? result.message : result.error })
+        if (result.ok) {
+          announceRunQueued({ runId: result.runId })
+          setPicked(new Set())
+          router.refresh()
+        }
+      }, showError),
+    )
   }
 
   /**

@@ -8,6 +8,7 @@ import type {
 } from 'payload'
 import { APIError } from 'payload'
 
+import { draftOnlyDeleteHook } from '../lib/collectionHooks'
 import { auditGovernanceChange } from '../lib/governanceAudit'
 import {
   CONFIDENCE_OPTIONS,
@@ -52,6 +53,13 @@ const textRows = (name: 'churnTriggers' | 'notOurUser', description: string): Fi
 export const gateIcpActivation: CollectionBeforeChangeHook = async ({ data, originalDoc, req }) => {
   const merged = { ...(originalDoc ?? {}), ...data }
   const effectiveStatus = merged.status
+  // An audience leaving `active` (archived, or back to draft) gives up the
+  // primary flag on its way out. Refusing instead told the person archiving it
+  // to "activate it first", which is the opposite of what they were doing.
+  if (originalDoc?.status === 'active' && effectiveStatus !== 'active') {
+    data.primary = false
+    merged.primary = false
+  }
   if (merged.primary === true && effectiveStatus !== 'active') {
     throw new APIError(
       'Only an active audience can be the primary one. Activate it first, then make it primary.',
@@ -131,15 +139,7 @@ export const cascadeSinglePrimary: CollectionAfterChangeHook = async ({ context,
  * Only drafts may be deleted. An audience that governed a run is part of the
  * record of why an article says what it says, and articles point at it.
  */
-export const draftOnlyDelete: CollectionBeforeDeleteHook = async ({ id, req }) => {
-  const doc = await req.payload.findByID({ collection: 'icps', id, depth: 0, req })
-  if (doc.status !== 'draft') {
-    throw new APIError(
-      `Only draft audiences can be deleted; "${doc.name}" is ${doc.status}. Archive it instead.`,
-      400,
-    )
-  }
-}
+export const draftOnlyDelete: CollectionBeforeDeleteHook = draftOnlyDeleteHook('icps', 'audiences')
 
 /**
  * The audiences this workspace writes for.

@@ -24,18 +24,15 @@ export type WorkspaceProfileInput = {
  */
 export type NewRow<T extends { ref: string }> = Omit<T, 'ref'> & { ref?: string }
 
-export type EvidenceBankInput = {
-  verifiedClaims: NewRow<VerifiedClaim>[]
-  facts: NewRow<Fact>[]
-  rejectedClaims: NewRow<RejectedClaim>[]
-}
-
 /** The editor's working copy: the saved bank, with unsaved rows mixed in. */
 export type EvidenceBankDraft = {
   verifiedClaims: NewRow<VerifiedClaim>[]
   facts: NewRow<Fact>[]
   rejectedClaims: NewRow<RejectedClaim>[]
 }
+
+/** What a save sends: the working copy as it stands. */
+export type EvidenceBankInput = EvidenceBankDraft
 
 export const emptyEvidenceBankDraft = (bank: EvidenceBankContent): EvidenceBankDraft => ({
   verifiedClaims: bank.verifiedClaims.map((row) => ({ ...row })),

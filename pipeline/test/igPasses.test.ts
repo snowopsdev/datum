@@ -7,6 +7,8 @@ import { DEFAULT_POLICY, type DraftClaim } from '../src/informationGain/lib'
 import { runJudge, runVerifier } from '../src/informationGain/passes'
 import type { LlmClient } from '../src/llm'
 import type { StageContext } from '../src/stages'
+import { EVIDENCE_BANK_FIXTURE } from '../../cms/src/lib/tenant/fixtures'
+import { emptyTenantContext } from '../src/tenant'
 
 const claims: DraftClaim[] = Array.from({ length: 65 }, (_, index) => ({
   id: `c${index + 1}`,
@@ -112,4 +114,48 @@ test('verifier batches merge in input order with at most three calls in flight',
     verifierBatches(claims).map((batch) => batch[0].id),
   )
   assert.deepEqual(h.costs, h.finished)
+})
+
+test('a cited bank entry settles only a checkable claim, and only while the entry is usable', async () => {
+  const draft = (id: string, type: DraftClaim['type'], text: string): DraftClaim => ({
+    ...claims[0],
+    id,
+    type,
+    text,
+    excerpt: text,
+  })
+  const rows = [
+    draft('usable', 'factual', 'Kettle and Burr tested six budget espresso grinders for a month.'),
+    draft(
+      'rejected',
+      'factual',
+      'Kettle and Burr guarantees a perfect espresso from every grinder.',
+    ),
+    draft(
+      'salesOnly',
+      'factual',
+      'Members of Kettle and Burr can attend monthly espresso workshops.',
+    ),
+    draft(
+      'opinion',
+      'opinion',
+      'Kettle and Burr thinks its dialing-in guide is the best one around.',
+    ),
+  ]
+  const citations = [
+    { ref: 'e1', excerpt: rows[0].text },
+    { ref: 'R6', excerpt: rows[1].text },
+    { ref: 'E3', excerpt: rows[2].text },
+    { ref: 'E1', excerpt: rows[3].text },
+  ]
+  const ctx = {
+    ...harness().ctx,
+    llm: {
+      completeJSON: async () => assert.fail('no claim here is novel enough to search for'),
+    },
+    tenant: { ...emptyTenantContext('2026-11-30'), evidenceBank: EVIDENCE_BANK_FIXTURE },
+  } as unknown as StageContext
+  const outcomes = await runVerifier(ctx, 1, 'topic', rows, new Map(), DEFAULT_POLICY, citations)
+  assert.deepEqual([...outcomes.keys()], ['usable'])
+  assert.equal(outcomes.get('usable')?.verificationMode, 'verified')
 })

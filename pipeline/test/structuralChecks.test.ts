@@ -186,3 +186,15 @@ test('og tags are not checked at all when the template does not ask for them', (
   )
   assert.equal(violations.filter((v) => v.code === 'OG_TAGS_MISSING').length, 0)
 })
+
+test('a required section with stray spaces in the template still matches its H2', () => {
+  const spaced = {
+    ...template,
+    requiredSections: [{ heading: ' Introduction ' }, { heading: 'FAQ\t' }],
+  }
+  const violations = runStructuralChecks(makeArticle({}), spaced, styleGuide)
+  assert.deepEqual(
+    violations.filter((v) => v.code === 'HEADING_STRUCTURE'),
+    [],
+  )
+})

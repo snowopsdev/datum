@@ -1,7 +1,7 @@
 import type { Payload, TypedUser } from 'payload'
 
 import { loadSourceReviewArticles } from './sourceReviewData'
-import { type CandidateDTO, queueBucket, toCandidateDTO } from './sourceReviewTypes'
+import { type CandidateDTO, prepareRules, queueBucket, toCandidateDTO } from './sourceReviewTypes'
 
 /** Cards past this, per status, are not work anybody is going to get through in one sitting. */
 export const CANDIDATE_LIMIT = 200
@@ -40,6 +40,7 @@ export async function loadSourceReviewQueue(
     // Include inactive rules: a card must know when a rule no longer covers it.
     payload.find({
       collection: 'evidence-sources',
+      select: { domain: true, qualityClass: true, active: true },
       depth: 0,
       pagination: false,
       user,
@@ -64,7 +65,8 @@ export async function loadSourceReviewQueue(
     ),
   ]
   const articles = await loadSourceReviewArticles(payload, user, articleIds)
-  const candidates = candidateDocs.map((doc) => toCandidateDTO(doc, ruleDocs, articles))
+  const rules = prepareRules(ruleDocs)
+  const candidates = candidateDocs.map((doc) => toCandidateDTO(doc, rules, articles))
 
   // A pending row an active rule covers is settled work: it moves from the
   // review total to the rated one.

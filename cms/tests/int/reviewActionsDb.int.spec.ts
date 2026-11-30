@@ -92,6 +92,13 @@ describe('archiving a published article withdraws it from the public site', () =
     expect((await findPublishedArticle(payload, slug))?.id).toBe(article.id)
   })
 
+  it('findPublishedArticle answers null for a digit path too long to be an id', async () => {
+    // Postgres ids are int4; querying 9999999999999 would fail the request
+    // with a 500 instead of the 404 an unknown path deserves.
+    await expect(findPublishedArticle(payload, '9999999999999')).resolves.toBeNull()
+    await expect(findPublishedArticle(payload, '2147483648')).resolves.toBeNull()
+  })
+
   it('the home list leaves out an archived piece and keeps its neighbours', async () => {
     const live = await makeArticle({
       status: 'published',

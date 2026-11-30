@@ -10,10 +10,8 @@
 import type { ArticleStatus } from './articleStatus'
 import type { EvidenceSourceCandidate } from '../../payload-types'
 import {
-  matchEvidenceRule,
   normaliseDomain,
   type CandidateClass,
-  type EvidenceSourceRule,
   type SourceQualityClass,
 } from '../../lib/informationGain'
 
@@ -130,6 +128,44 @@ function toCitedBy(
     .sort((a, b) => b.citations - a.citations || a.label.localeCompare(b.label))
 }
 
+/** An `evidence-sources` row, as much of it as a card needs. */
+export type RuleRow = { id: number; domain: string; qualityClass: string; active?: boolean | null }
+
+/**
+ * The rules with their domains normalised once for a whole queue, not once per
+ * card. `active` holds the active rules longest domain first, so the first one
+ * that matches is the one `matchEvidenceRule` would pick; `idByDomain` finds a
+ * rule's own row (active or not) for the link.
+ */
+export type PreparedRules = {
+  active: { domain: string; normalised: string; qualityClass: SourceQualityClass }[]
+  idByDomain: Map<string, number>
+}
+
+export function prepareRules(rows: RuleRow[]): PreparedRules {
+  const idByDomain = new Map<string, number>()
+  const active: PreparedRules['active'] = []
+  for (const row of rows) {
+    const normalised = normaliseDomain(row.domain)
+    if (!idByDomain.has(normalised)) idByDomain.set(normalised, row.id)
+    if (row.active && normalised !== '') {
+      active.push({ domain: row.domain, normalised, qualityClass: row.qualityClass as SourceQualityClass })
+    }
+  }
+  // Stable, so among equal lengths the earlier rule still wins.
+  active.sort((a, b) => b.normalised.length - a.normalised.length)
+  return { active, idByDomain }
+}
+
+/** Same answer as `matchEvidenceRule`: the longest active rule covering the host. */
+function coveringRule(hostname: string, rules: PreparedRules) {
+  return (
+    rules.active.find(
+      (rule) => hostname === rule.normalised || hostname.endsWith(`.${rule.normalised}`),
+    ) ?? null
+  )
+}
+
 /**
  * One card's worth of data.
  *
@@ -140,20 +176,14 @@ function toCitedBy(
  */
 export function toCandidateDTO(
   doc: EvidenceSourceCandidate,
-  rules: { id: number; domain: string; qualityClass: string; active?: boolean | null }[],
+  rules: RuleRow[] | PreparedRules,
   articles: ArticleLookup = new Map(),
 ): CandidateDTO {
   const sightings = asRecordArray(doc.sightings)
   const badges = toSerpBadges(sightings)
-  const asRules: EvidenceSourceRule[] = rules.map((rule) => ({
-    domain: rule.domain,
-    qualityClass: rule.qualityClass as SourceQualityClass,
-    active: rule.active ?? false,
-  }))
-  const matched = matchEvidenceRule(normaliseDomain(doc.domain), asRules)
-  const matchedDoc = matched
-    ? rules.find((rule) => normaliseDomain(rule.domain) === normaliseDomain(matched.domain))
-    : undefined
+  const prepared = Array.isArray(rules) ? prepareRules(rules) : rules
+  const matched = coveringRule(normaliseDomain(doc.domain), prepared)
+  const matchedId = matched ? prepared.idByDomain.get(matched.normalised) : undefined
 
   return {
     id: doc.id,
@@ -171,7 +201,8 @@ export function toCandidateDTO(
       ? {
           domain: matched.domain,
           qualityClass: matched.qualityClass,
-          href: matchedDoc ? `/admin/collections/evidence-sources/${matchedDoc.id}` : null,
+          href:
+            matchedId !== undefined ? `/admin/collections/evidence-sources/${matchedId}` : null,
         }
       : null,
     resolvedBy: doc.resolvedBy ?? null,

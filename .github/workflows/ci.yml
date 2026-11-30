@@ -38,6 +38,9 @@ jobs:
         run: npm run lint
       - name: Test pipeline
         run: npm test --workspace pipeline
+      # DB-free specs; the Postgres-backed ones run in the integration job.
+      - name: Test cms unit
+        run: npm run test:unit --workspace cms
 
   integration:
     runs-on: ubuntu-latest

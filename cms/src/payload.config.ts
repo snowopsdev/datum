@@ -209,7 +209,7 @@ export default buildConfig({
         ? [
             { cron: '*/2 * * * * *', queue: 'content', limit: 1 },
             { cron: '*/2 * * * * *', queue: 'webhooks', limit: 5 },
-            { cron: '*/10 * * * * *', queue: 'scheduled', limit: 1 },
+            { cron: '*/10 * * * * *', queue: 'scheduled', limit: 5 },
           ]
         : [],
   },

@@ -32,35 +32,51 @@ export async function ArticleReviewView(props: AdminViewServerProps) {
     notFound()
   }
 
+  // The template picker is only offered on `topic_selected` and the audience
+  // picker only on `brief_review`, so those two reads wait for the article's
+  // status; everything else is read alongside it.
+  const articleRead = req.payload
+    .findByID({
+      collection: 'articles',
+      id,
+      depth: 1,
+      populate: { templates: { name: true }, icps: { name: true } },
+      user: req.user,
+      overrideAccess: false,
+    })
+    .catch(() => null)
+  const user = req.user
+  const templatesRead = articleRead.then(async (found) =>
+    found?.status === 'topic_selected'
+      ? (
+          await req.payload.find({
+            collection: 'templates',
+            select: { name: true },
+            depth: 0,
+            limit: 50,
+            pagination: false,
+            sort: 'name',
+            user,
+            overrideAccess: false,
+          })
+        ).docs
+      : [],
+  )
+  const audiences = articleRead.then((found) =>
+    found?.status === 'brief_review' ? loadActiveAudienceOptions(req.payload, user) : [],
+  )
+
   const [
     article,
-    { docs: templateDocs },
+    templateDocs,
     { docs: auditDocs },
     { docs: costDocs },
     { docs: runDocs },
     icps,
     inActiveRun,
   ] = await Promise.all([
-    req.payload
-      .findByID({
-        collection: 'articles',
-        id,
-        depth: 1,
-        populate: { templates: { name: true }, icps: { name: true } },
-        user: req.user,
-        overrideAccess: false,
-      })
-      .catch(() => null),
-    req.payload.find({
-      collection: 'templates',
-      select: { name: true },
-      depth: 0,
-      limit: 50,
-      pagination: false,
-      sort: 'name',
-      user: req.user,
-      overrideAccess: false,
-    }),
+    articleRead,
+    templatesRead,
     req.payload.find({
       collection: 'article-audit',
       select: {
@@ -112,7 +128,7 @@ export async function ArticleReviewView(props: AdminViewServerProps) {
       user: req.user,
       overrideAccess: false,
     }),
-    loadActiveAudienceOptions(req.payload, req.user),
+    audiences,
     // Whether a run is actually carrying this piece. Its status alone only
     // says a run *would* pick it up, and the header used to read that as
     // "Datum is working" on articles nothing had touched for days.

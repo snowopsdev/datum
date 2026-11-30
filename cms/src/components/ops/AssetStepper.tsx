@@ -149,6 +149,15 @@ export function AssetStepper<Id extends string>({
   const [assistNote, setAssistNote] = useState<string | null>(null)
   const [mock, setMock] = useState(false)
   const [pending, startTransition] = useTransition()
+  // A draft's error, warnings and note belong to the step it was made on;
+  // they are dropped when the person moves to another step.
+  const [assistStep, setAssistStep] = useState(step)
+  if (assistStep !== step) {
+    setAssistStep(step)
+    setAssistError(null)
+    setWarnings([])
+    setAssistNote(null)
+  }
 
   const current = steps[Math.max(0, Math.min(steps.length - 1, step))]
   const busy = disabled || pending

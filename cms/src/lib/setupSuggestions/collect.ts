@@ -75,12 +75,14 @@ export async function collectSetupSuggestions(
       collection: 'article-audit',
       sort: ['-createdAt', '-id'],
       limit: 1,
+      select: { createdAt: true },
       depth: 0,
       overrideAccess: true,
     }),
     payload.find({
       collection: 'setup-suggestions',
       pagination: false,
+      limit: 0,
       depth: 0,
       overrideAccess: true,
     }),
@@ -96,13 +98,15 @@ export async function collectSetupSuggestions(
         collection: 'article-audit',
         where: { event: { in: ['generate_completed', 'qa_completed'] } },
         sort: ['createdAt', 'id'],
+        select: { article: true, event: true, createdAt: true, details: true },
         pagination: false,
+        limit: 0,
         depth: 0,
         overrideAccess: true,
       }),
       payload.find({
         collection: 'articles',
-        where: { status: { equals: 'published' } },
+        where: { status: { equals: 'published' }, archived: { not_equals: true } },
         // The comparison reads the keyword and the published text fields only.
         select: {
           keyword: true,
@@ -114,6 +118,7 @@ export async function collectSetupSuggestions(
           ogDescription: true,
         },
         pagination: false,
+        limit: 0,
         depth: 0,
         overrideAccess: true,
       }),
@@ -165,14 +170,17 @@ export async function collectSetupSuggestions(
       await payload.update({
         collection: 'setup-suggestions',
         id: row.id,
+        depth: 0,
         overrideAccess: true,
         data: { status: 'obsolete' },
       })
       row.status = 'obsolete'
       result.obsolete++
     }
+    const bySignature = new Map<string, SetupSuggestion>()
+    for (const row of current.docs) if (row.signature) bySignature.set(row.signature, row)
     for (const candidate of candidates) {
-      const existing = current.docs.find((r) => r.signature === candidate.signature)
+      const existing = bySignature.get(candidate.signature)
       if (candidate.kind === 'not_trait')
         candidate.proposal.previousBoundaryNote = existing
           ? object(existing.proposal).previousBoundaryNote
@@ -199,6 +207,7 @@ export async function collectSetupSuggestions(
         await payload.update({
           collection: 'setup-suggestions',
           id: existing.id,
+          depth: 0,
           overrideAccess: true,
           data: reopening ? { ...data, status: 'open' } : data,
         })
@@ -206,6 +215,7 @@ export async function collectSetupSuggestions(
       } else {
         await payload.create({
           collection: 'setup-suggestions',
+          depth: 0,
           overrideAccess: true,
           data: { ...data, status: 'open' },
         })
@@ -214,6 +224,7 @@ export async function collectSetupSuggestions(
     }
     await payload.updateGlobal({
       slug: 'setup-suggestion-scan',
+      depth: 0,
       overrideAccess: true,
       data: { auditCursor: last.createdAt, auditCursorId: last.id },
     })
@@ -223,6 +234,7 @@ export async function collectSetupSuggestions(
       await payload.update({
         collection: 'setup-suggestions',
         id: row.id,
+        depth: 0,
         overrideAccess: true,
         data: { status: 'obsolete' },
       })

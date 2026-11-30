@@ -117,3 +117,19 @@ it.each([
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select home espresso machine' }))
   expect(screen.getByRole('button', { name: `Create ${label}` })).toBeTruthy()
 })
+
+it('never nests one label inside another, so each control keeps one accessible name', async () => {
+  const { container } = render(
+    React.createElement(TopicDiscovery, { templates, mode: 'mock', pipelineReady: true }),
+  )
+  expect(container.querySelector('label label')).toBeNull()
+
+  fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'espresso' } })
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Find topics' }))
+  })
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Select espresso machine' }))
+  // The results bring the template picker; it must not be wrapped in a label either.
+  expect(container.querySelector('select')).not.toBeNull()
+  expect(container.querySelector('label label')).toBeNull()
+})

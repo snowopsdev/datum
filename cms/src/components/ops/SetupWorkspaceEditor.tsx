@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useState, useTransition } from 'react'
 
-import type { SitePage } from '../../lib/tenant/workspaceProfile'
 import { AssetStepper, hasSectionContent, type AssetStep } from './AssetStepper'
 import { SaveButton } from './DirtyGuardUi'
 import { workspaceSaveMessage } from './saveMessages'
@@ -41,9 +40,17 @@ const STEPS: readonly AssetStep<StepId>[] = [
   },
 ]
 
+/**
+ * A stored page as the table lists it. The page text stays on the server: the
+ * table only needs its length, and a crawl is far too large to ship whole.
+ */
+export type SitePageSummary = { url: string; title: string | null; charCount: number }
+
 export type WorkspaceEditorData = WorkspaceProfileInput & {
-  sitePages: SitePage[]
+  sitePages: SitePageSummary[]
   sitePagesFetchedLabel: string | null
+  /** When the pages were last fetched; null when never, so the assist box says so. */
+  sitePagesFetchedAt?: string | null
   /** Where the resolved domain comes from when the field below is blank. */
   fallbackDomain: string | null
   fallbackSource: 'env' | 'default' | 'admin'
@@ -185,6 +192,7 @@ export function SetupWorkspaceEditor(props: WorkspaceEditorData) {
         sectionValue: () => ({ companyName, competitors, siteNotes }),
         onAssist: applyAssist,
         sectionHasContent: hasSectionContent({ companyName, competitors, siteNotes }),
+        sitePagesFetchedAt: props.sitePagesFetchedAt,
       }}
       disabled={pending}
       problems={problems}
@@ -319,7 +327,7 @@ export function SetupWorkspaceEditor(props: WorkspaceEditorData) {
                   <tr key={page.url}>
                     <td>{page.title || 'Untitled'}</td>
                     <td>{page.url}</td>
-                    <td>{page.text.length}</td>
+                    <td>{page.charCount}</td>
                   </tr>
                 ))}
               </tbody>

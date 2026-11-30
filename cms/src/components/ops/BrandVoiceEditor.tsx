@@ -60,7 +60,6 @@ function contentOf(record: BrandVoiceDTO | null): BrandVoiceContent {
     onboardingStep: _step,
     activatedAt: _at,
     activatedBy: _by,
-    sourceFile: _file,
     updatedAt: _updated,
     ...content
   } = record
