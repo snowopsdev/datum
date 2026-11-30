@@ -40,6 +40,10 @@ export interface WorkspaceSetupData {
   /** Active audiences, primary first. Empty when setup is not finished. */
   icps: IcpOption[]
   latestRun: PipelineRunSummary | null
+  /** The active brand voice's name, or null when none is active. */
+  activeVoiceName?: string | null
+  /** When the site pages were last fetched for the workspace profile, if ever. */
+  sitePagesFetchedAt?: string | null
 }
 
 export async function loadWorkspaceSetup(payload: Payload): Promise<WorkspaceSetupData> {
@@ -55,7 +59,7 @@ export async function loadWorkspaceSetup(payload: Payload): Promise<WorkspaceSet
   ] = await Promise.all([
     payload.find({
       collection: 'brand-voices',
-      select: { updatedAt: true },
+      select: { name: true, updatedAt: true },
       where: { status: { equals: 'active' } },
       limit: 1,
       depth: 0,
@@ -83,6 +87,7 @@ export async function loadWorkspaceSetup(payload: Payload): Promise<WorkspaceSet
       select: { name: true, primary: true, who: true, pains: true, updatedAt: true },
       where: { status: { equals: 'active' } },
       pagination: false,
+      limit: 0,
       depth: 0,
       sort: ['-primary', 'name'],
       overrideAccess: true,
@@ -155,6 +160,9 @@ export async function loadWorkspaceSetup(payload: Payload): Promise<WorkspaceSet
     modelsConfigured: llmSettingsConfigured(settings as LlmSettingsDoc),
     icps,
     latestRun,
+    activeVoiceName: activeVoice?.name ?? null,
+    sitePagesFetchedAt:
+      (workspaceProfile as { sitePagesFetchedAt?: string | null }).sitePagesFetchedAt ?? null,
   }
 }
 
@@ -168,6 +176,7 @@ export async function loadActiveAudienceOptions(
     where: { status: { equals: 'active' } },
     depth: 0,
     pagination: false,
+    limit: 0,
     sort: ['-primary', 'name'],
     user,
     overrideAccess: false,

@@ -215,7 +215,11 @@ async function currentInformationGainRun(
     collection: 'information-gain-runs',
     where: { id: { equals: runId } },
     limit: 1,
+    pagination: false,
     depth: 0,
+    // The callers read the id and the reasons; the claims and evidence a run
+    // carries are the bulk of the row.
+    select: { reasons: true },
     overrideAccess: false,
     user,
   })

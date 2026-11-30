@@ -20,15 +20,36 @@ async function countSitePages(payload: Payload): Promise<number> {
   return Number(result.rows[0]?.count ?? 0)
 }
 
+async function activeVoiceNameById(
+  payload: Payload,
+  id: number | string | null,
+): Promise<string | null> {
+  if (id === null) return null
+  try {
+    const voice = await payload.findByID({
+      collection: 'brand-voices',
+      select: { name: true },
+      id,
+      depth: 0,
+      overrideAccess: true,
+    })
+    return voice.name ?? null
+  } catch {
+    // An id that no longer resolves is not worth failing the page for: the
+    // row still says a voice is active, which is what readiness decided.
+    return null
+  }
+}
+
 /**
  * Everything the setup hub renders, gathered once.
  *
  * `/admin` and `/admin/ops/setup` show the same rows, so they load them
  * the same way rather than each deciding what a row says. Readiness supplies
- * the states; the two extra reads are for the two names a person recognises —
+ * the states; the workspace setup also carries the names a person recognises —
  * the active voice and the primary audience — which readiness only tracks by
- * id, and for the site-page crawl, which lives on the profile global (its
- * count is read in SQL so the crawled text never loads).
+ * id, and when the site pages were fetched. The page count is read in SQL so
+ * the crawled text never loads.
  *
  * The fetched-at stamp is formatted here, on the server, in UTC. A relative
  * "2 h ago" computed in the browser would disagree with the server's own
@@ -38,14 +59,8 @@ export async function loadSetupChecklistData(
   payload: Payload,
   loadedSetup?: WorkspaceSetupData,
 ): Promise<SetupChecklistData> {
-  const [setup, profileDoc, sitePages, suggestions] = await Promise.all([
+  const [setup, sitePages, suggestions] = await Promise.all([
     loadedSetup ?? loadWorkspaceSetup(payload),
-    payload.findGlobal({
-      slug: 'workspace-profile',
-      select: { sitePagesFetchedAt: true },
-      depth: 0,
-      overrideAccess: true,
-    }),
     countSitePages(payload),
     payload.find({
       collection: 'setup-suggestions',
@@ -57,26 +72,25 @@ export async function loadSetupChecklistData(
   ])
   const { content, governance, mode, ready, tenant } = setup.readiness
 
-  let voiceName: string | null = null
-  if (governance.activeVoiceId !== null) {
-    try {
-      const voice = await payload.findByID({
-        collection: 'brand-voices',
-        select: { name: true },
-        id: governance.activeVoiceId,
-        depth: 0,
-        overrideAccess: true,
-      })
-      voiceName = voice.name ?? null
-    } catch {
-      // An id that no longer resolves is not worth failing the page for: the
-      // row still says a voice is active, which is what readiness decided.
-      voiceName = null
-    }
-  }
-
-  const fetchedAt =
-    (profileDoc as { sitePagesFetchedAt?: string | null }).sitePagesFetchedAt ?? null
+  // `loadWorkspaceSetup` already read the active voice and the profile; the
+  // separate reads below are only for a caller's setup that predates both.
+  const [voiceName, fetchedAt] = await Promise.all([
+    setup.activeVoiceName !== undefined
+      ? setup.activeVoiceName
+      : activeVoiceNameById(payload, governance.activeVoiceId),
+    setup.sitePagesFetchedAt !== undefined
+      ? setup.sitePagesFetchedAt
+      : payload
+          .findGlobal({
+            slug: 'workspace-profile',
+            select: { sitePagesFetchedAt: true },
+            depth: 0,
+            overrideAccess: true,
+          })
+          .then(
+            (doc) => (doc as { sitePagesFetchedAt?: string | null }).sitePagesFetchedAt ?? null,
+          ),
+  ])
 
   return {
     suggestions: suggestions.docs.map(suggestionDTO),

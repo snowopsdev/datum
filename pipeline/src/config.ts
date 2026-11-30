@@ -26,8 +26,6 @@ export interface PipelineConfig {
    * so it is undefined rather than defaulted and never throws here.
    */
   targetDomain: string | undefined
-  /** `COMPETITOR_DOMAINS` verbatim; `[]` when unset. Same story as `targetDomain`. */
-  competitorDomains: string[]
   ahrefsApiKey: string | undefined
   ahrefsCountry: string
 }
@@ -44,22 +42,18 @@ function buildConfig(): PipelineConfig {
 
   const ahrefsApiKey = process.env.AHREFS_API_KEY || undefined
   // Domain and competitors are workspace facts, not deployment facts: the
-  // `workspace-profile` global owns them and these env vars are its fallback.
+  // `workspace-profile` global owns them and `TARGET_DOMAIN` /
+  // `COMPETITOR_DOMAINS` are its fallback, read by `resolveWorkspaceProfile`.
   // Config therefore stays synchronous and opinion-free — the "you need a
   // target domain" check moved to `loadWorkspaceProfile`, which is the first
   // place that can see both the global and the env.
   const targetDomain = process.env.TARGET_DOMAIN?.trim() || undefined
-  const competitorDomains = (process.env.COMPETITOR_DOMAINS || '')
-    .split(',')
-    .map((d) => d.trim())
-    .filter((d) => d.length > 0)
 
   return {
     mockMode,
     anthropicApiKey,
     openaiApiKey,
     targetDomain,
-    competitorDomains,
     ahrefsApiKey,
     ahrefsCountry: process.env.AHREFS_COUNTRY || 'us',
   }

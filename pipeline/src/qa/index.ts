@@ -10,6 +10,7 @@ import {
   companyMentionsOf,
   type EvidenceBankContent,
   evidenceBankToPrompt,
+  normaliseEvidenceRef,
   positioningToPrompt,
   selectIcp,
   workspaceProfileToPrompt,
@@ -132,11 +133,15 @@ export const qaStage: Stage = {
   exitStatus: 'qa_passed',
   async run(article, ctx) {
     const template = resolveTemplate(article)
+    // Read once and shared with the structural checks, which need both too.
+    const bodyText = article.body ? lexicalToPlainText(article.body as RichText) : ''
+    const headings = article.body ? extractHeadings(article.body as RichText) : []
     const violations = runStructuralChecks(article, template, ctx.styleGuide, {
       brandBannedWords: ctx.brandVoice ? bannedWordsOf(ctx.brandVoice) : [],
+      bodyText,
+      headings,
     })
 
-    const bodyText = article.body ? lexicalToPlainText(article.body as RichText) : ''
     // Markdown, not plain text, for the qualitative reviewer: templates state
     // structural rules ("each item name belongs in an H2") and plain text drops
     // every heading marker, so the reviewer cannot see heading levels at all. It
@@ -154,11 +159,7 @@ export const qaStage: Stage = {
     // FAQ block after the body without saying so made every reviewer report the
     // article as repeating itself, an unfixable complaint: removing either copy
     // breaks a rule the template enforces. Say which is which instead.
-    const bodyHasFaqSection = article.body
-      ? extractHeadings(article.body as RichText).some((h) =>
-          /\bfaq\b|frequently asked/i.test(h.text),
-        )
-      : false
+    const bodyHasFaqSection = headings.some((h) => /\bfaq\b|frequently asked/i.test(h.text))
     const faqBlock = bodyHasFaqSection
       ? `FAQ entries (structured data for search engines — these intentionally mirror the article's own FAQ section, so do not report them as duplicated content):\n${faqText}`
       : `FAQ entries (structured data for search engines, not part of the body):\n${faqText}`
@@ -254,9 +255,15 @@ export const qaStage: Stage = {
     const evidence = decideEvidence(
       evidenceVerdict,
       checkEvidenceRefs(
-        (Array.isArray(article.evidenceCitations) ? article.evidenceCitations : [])
-          .map((row) => (row as { ref?: unknown })?.ref)
-          .filter((ref): ref is string => typeof ref === 'string'),
+        // One finding per ref, however many sentences cite it.
+        [
+          ...new Set(
+            (Array.isArray(article.evidenceCitations) ? article.evidenceCitations : [])
+              .map((row) => (row as { ref?: unknown })?.ref)
+              .filter((ref): ref is string => typeof ref === 'string')
+              .map(normaliseEvidenceRef),
+          ),
+        ],
         ctx.tenant.evidenceBank,
         // The surface the writer was given, so a ref cleared for sales only is
         // reported as a clearance problem rather than as a hallucination.

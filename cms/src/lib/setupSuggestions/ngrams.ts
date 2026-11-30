@@ -198,7 +198,7 @@ export function removedWording(
 }
 
 /** True when `phrase` contains a banned phrase as a contiguous run of words. */
-export function isBanned(phrase: string, banned: readonly string[] = []): boolean {
+function isBanned(phrase: string, banned: readonly string[] = []): boolean {
   const words = wordsOf(phrase)
   return banned.some((entry) => {
     const run = wordsOf(entry)

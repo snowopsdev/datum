@@ -61,8 +61,10 @@ export const findPublishedArticle = cache(async function findPublishedArticle(
   })
   if (bySlug.docs[0]) return bySlug.docs[0] as PublishedArticle
 
-  if (/^\d+$/.test(slugOrId)) {
-    const id = Number(slugOrId)
+  const id = /^\d+$/.test(slugOrId) ? Number(slugOrId) : NaN
+  // Postgres `int4` ids: a longer run of digits is not an id, and querying it
+  // would fail the request with a 500 instead of the 404 it deserves.
+  if (Number.isSafeInteger(id) && id > 0 && id <= 2_147_483_647) {
     const where: Where = { and: [PUBLIC, { id: { equals: id } }] }
     const byId = await payload.find({
       collection: 'articles',

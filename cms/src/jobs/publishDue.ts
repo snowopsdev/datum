@@ -40,6 +40,8 @@ export const PublishDueTask: TaskConfig<PublishDueTask> = {
         ],
       },
       pagination: false,
+      limit: 0,
+      select: { publishAt: true },
       depth: 0,
       sort: 'publishAt',
       overrideAccess: true,

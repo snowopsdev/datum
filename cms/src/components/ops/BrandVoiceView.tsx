@@ -12,7 +12,6 @@ import { BrandVoiceEditor } from './BrandVoiceEditor'
 import type { BrandVoiceAuditEntry, BrandVoiceDTO, BrandVoiceMode } from './brandVoiceTypes'
 
 function toDTO(doc: BrandVoice): BrandVoiceDTO {
-  const file = doc.sourceFile && typeof doc.sourceFile === 'object' ? doc.sourceFile : null
   return {
     ...brandVoiceContentOf(doc),
     id: doc.id,
@@ -21,8 +20,6 @@ function toDTO(doc: BrandVoice): BrandVoiceDTO {
     onboardingStep: doc.onboardingStep ?? 0,
     activatedAt: doc.activatedAt ?? null,
     activatedBy: doc.activatedBy ?? null,
-    sourceFile:
-      file && file.url ? { id: file.id, filename: file.filename ?? 'guide', url: file.url } : null,
     updatedAt: doc.updatedAt,
   }
 }
@@ -60,7 +57,8 @@ export async function BrandVoiceView(props: AdminViewServerProps) {
 
   const { docs } = await req.payload.find({
     collection: 'brand-voices',
-    depth: 1,
+    // Nothing here reads a relationship: the uploaded guide is not shown.
+    depth: 0,
     limit: 20,
     sort: '-updatedAt',
     user: req.user,

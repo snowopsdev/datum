@@ -1,18 +1,22 @@
-import { headers as getHeaders } from 'next/headers.js'
 import Link from 'next/link'
 import { getPayload } from 'payload'
 import React from 'react'
 
 import config from '@/payload.config'
+import { AdminLink } from '@/components/public/AdminLink'
 import { formatArticleDate } from '@/lib/articleReader'
 import { PUBLIC } from '@/lib/findPublishedArticle'
 
+// ISR, like the article route: the list is the same for every reader, so no
+// request reads cookies here. Publishing and unpublishing purge `/` through
+// `revalidatePublishedArticle`; the interval bounds staleness otherwise.
+export const revalidate = 300
+
 export default async function HomePage() {
-  const headers = await getHeaders()
   const payloadConfig = await config
   const payload = await getPayload({ config: payloadConfig })
 
-  const [{ docs: published }, profile, { user }] = await Promise.all([
+  const [{ docs: published }, profile] = await Promise.all([
     payload.find({
       collection: 'articles',
       select: {
@@ -34,7 +38,6 @@ export default async function HomePage() {
       depth: 0,
       overrideAccess: true,
     }),
-    payload.auth({ headers }),
   ])
 
   const companyName = profile.companyName?.trim()
@@ -44,11 +47,7 @@ export default async function HomePage() {
       <header className="datum-home__top">
         <div className="datum-home__logo">Datum</div>
         {/* Readers get no sign-in link; editors go straight to /admin. */}
-        {user ? (
-          <nav className="datum-home__nav">
-            <a href={`${payloadConfig.routes.admin}/ops/content`}>Admin</a>
-          </nav>
-        ) : null}
+        <AdminLink href={`${payloadConfig.routes.admin}/ops/content`} />
       </header>
       {/* The layout already wraps every page in <main>; a second one is invalid. */}
       <div className="datum-home__main">

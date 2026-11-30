@@ -16,6 +16,7 @@ vi.mock('../../../pipeline/src/stages', () => ({ runPipeline: vi.fn() }))
 
 import config from '@/payload.config'
 import { executeContentRun } from '@/jobs/contentRun'
+import { createPipelineRun, MAX_SELECTED_RUN_ARTICLES } from '@/lib/createPipelineRun'
 import { recoverStaleRuns, RUN_LEASE_TIMEOUT_MS } from '@/lib/pipelineRunLease'
 import type { PipelineRun } from '@/payload-types'
 import { runPipeline } from '../../../pipeline/src/stages'
@@ -221,6 +222,27 @@ describe('recover-stale-runs', () => {
     })
   })
 
+  it('releases a stale job whose input names no run, which nothing could ever settle', async () => {
+    const run = await createRun({ status: 'queued' })
+    const jobId = await stuckJob(run.runId, ago(RUN_LEASE_TIMEOUT_MS + 60_000))
+    // Only raw SQL can write the input the task schema would refuse.
+    await db().execute(sql`UPDATE payload_jobs SET input = '{}'::jsonb WHERE id = ${jobId}`)
+
+    const result = await recoverStaleRuns(payload)
+
+    expect(result.failedJobs).toContain(jobId)
+    const job = await readJob(jobId)
+    expect(job.processing).toBe(false)
+    expect(job.hasError).toBe(true)
+    expect(JSON.stringify(job.error)).toContain('names no run')
+    await payload.update({
+      collection: 'pipeline-runs',
+      id: run.id,
+      data: { status: 'failed' },
+      overrideAccess: true,
+    })
+  })
+
   it('does not touch a job that was only just taken', async () => {
     const run = await createRun({ status: 'queued' })
     const jobId = await stuckJob(run.runId, ago(5_000))
@@ -374,5 +396,28 @@ describe('content-run lease', () => {
     const after = await readRun(run.id)
     expect(after.status).toBe('failed')
     expect(after.errorSummary).toBe('recovered under the worker')
+  })
+})
+
+describe('createPipelineRun', () => {
+  it('refuses a selection of more than 50 articles before writing anything', async () => {
+    const runId = randomUUID()
+    await expect(
+      createPipelineRun(payload, { id: 1, email: 'lease@test.local' } as never, {
+        runId,
+        source: 'selected',
+        templateId,
+        count: 51,
+        articleIds: Array.from({ length: MAX_SELECTED_RUN_ARTICLES + 1 }, (_, i) => i + 1),
+        requestedBy: 'test',
+        readiness: {} as never,
+      }),
+    ).rejects.toThrow(`at most ${MAX_SELECTED_RUN_ARTICLES} articles`)
+    const { totalDocs } = await payload.count({
+      collection: 'pipeline-runs',
+      where: { runId: { equals: runId } },
+      overrideAccess: true,
+    })
+    expect(totalDocs).toBe(0)
   })
 })

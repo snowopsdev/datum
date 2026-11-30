@@ -496,6 +496,9 @@ export interface Article {
   ogTitle?: string | null;
   ogDescription?: string | null;
   ogImage?: string | null;
+  /**
+   * Editing this while the piece is verified clears its score and sends it back to Writing.
+   */
   faqItems?:
     | {
         question: string;

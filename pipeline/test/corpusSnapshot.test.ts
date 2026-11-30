@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { countUnverifiedExcerpts } from '../src/corpus/internalCorpus'
 import { mockPageText } from '../src/corpus/mockPages'
 import {
-  countUnverifiedExcerpts,
   emptySnapshotMessage,
   FACET_CLAIM_CAP,
+  facetClusteringClaims,
+  INTERNAL_FACET_CLAIM_RESERVE,
   INTERNAL_CORPUS_CAP,
   isSnapshotReusable,
   keywordKey,
@@ -356,5 +358,30 @@ describe('countUnverifiedExcerpts', () => {
 
   it('is zero for no claims', () => {
     assert.equal(countUnverifiedExcerpts([], text), 0)
+  })
+})
+
+describe('facetClusteringClaims', () => {
+  const make = (prefix: string, count: number): BaselineClaim[] =>
+    Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}` }) as BaselineClaim)
+
+  it('keeps a slice of the cap for internal claims when the SERP alone would fill it', () => {
+    const sent = facetClusteringClaims(make('b', FACET_CLAIM_CAP), make('i', 3))
+    assert.equal(sent.length, FACET_CLAIM_CAP)
+    assert.deepEqual(
+      sent.slice(-3).map((claim) => claim.id),
+      ['i0', 'i1', 'i2'],
+    )
+  })
+
+  it('caps the internal reserve and leaves what it does not use to the SERP', () => {
+    const crowded = facetClusteringClaims(make('b', 500), make('i', 300))
+    assert.equal(
+      crowded.filter((claim) => claim.id.startsWith('i')).length,
+      INTERNAL_FACET_CLAIM_RESERVE,
+    )
+    assert.equal(crowded.length, FACET_CLAIM_CAP)
+    assert.equal(facetClusteringClaims(make('b', 500), []).length, FACET_CLAIM_CAP)
+    assert.equal(facetClusteringClaims(make('b', 5), make('i', 5)).length, 10)
   })
 })

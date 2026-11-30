@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { PIPELINE_STAGES } from '../../cms/src/lib/llmSettings'
+import { isClaimComplete } from '../../cms/src/lib/tenant/evidenceBank'
+import { EVIDENCE_BANK_FIXTURE } from '../../cms/src/lib/tenant/fixtures'
 import { mockFixture, mockUsage } from '../src/fixtures'
 import { createLlmClient } from '../src/llm'
 import { parseEvidenceCheck } from '../src/qa/verdicts'
@@ -84,5 +86,16 @@ describe('mockFixture', () => {
     }
     // The evidence check is closed-book, so it must never claim a web search.
     assert.equal(mockUsage.evidenceCheck.webSearchRequests, 0)
+  })
+})
+
+// The demo evidence bank exists to show the evidence boundaries: at least one
+// claim the writer must never see (incomplete), and one cleared only for sales.
+describe('EVIDENCE_BANK_FIXTURE', () => {
+  it('demonstrates an incomplete claim and a sales-only claim', () => {
+    assert.ok(EVIDENCE_BANK_FIXTURE.verifiedClaims.some((c) => !isClaimComplete(c)))
+    assert.ok(
+      EVIDENCE_BANK_FIXTURE.verifiedClaims.some((c) => c.clearedSurfaces.join() === 'sales'),
+    )
   })
 })

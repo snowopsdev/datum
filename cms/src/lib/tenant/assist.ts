@@ -146,7 +146,7 @@ const SECTION_KEYS = {
   },
 } as const satisfies Record<AssistAsset, Record<string, readonly string[]>>
 
-export const ASSIST_ASSETS: readonly AssistAsset[] = Object.keys(SECTION_KEYS) as AssistAsset[]
+const ASSIST_ASSETS: readonly AssistAsset[] = Object.keys(SECTION_KEYS) as AssistAsset[]
 
 /** The sections each asset offers, in the order the editors step through them. */
 export const ASSIST_SECTIONS: Record<AssistAsset, readonly string[]> = Object.fromEntries(

@@ -21,9 +21,9 @@ import {
   evidenceRules,
   type IcpContent,
   icpToPrompt,
-  isEvidenceBankEmpty,
   positioningToPrompt,
   type TenantContext,
+  usableClaims,
   workspaceProfileToPrompt,
 } from './tenant'
 import type { Facet, InformationGap } from './informationGain/lib'
@@ -194,7 +194,20 @@ export function buildPrompt(
   const subtopics = research?.commonSubtopics?.map((s) => `- ${s.text}`).join('\n') || '(none)'
   const questions = research?.relatedQuestions?.map((q) => `- ${q.text}`).join('\n') || '(none)'
   const samples = brandVoice ? brandVoiceSamplesToPrompt(brandVoice) : null
-  const hasEvidenceBank = !isEvidenceBankEmpty(tenant.evidenceBank)
+  // Something the writer may actually cite on this surface today. A bank of
+  // only expired, rejected, or unfinished rows renders no citable entry, so
+  // asking for refs would only invite invented ones.
+  const citableClaims = usableClaims(tenant.evidenceBank, {
+    asOf: tenant.asOf,
+    surface: GENERATE_SURFACE,
+  })
+  const hasCitableEvidence =
+    citableClaims.length > 0 || (tenant.evidenceBank?.facts.length ?? 0) > 0
+  // Structural QA fails a draft missing any of these, whatever the brief says,
+  // so they are stated even when the editor cut them or there is no brief.
+  const requiredSections = (template.requiredSections ?? [])
+    .map((section) => section.heading.trim())
+    .filter((heading) => heading.length > 0)
   return [
     `Write a complete article targeting the keyword: "${article.keyword}".`,
     // One article is expected to cover the whole group the operator picked, so
@@ -212,6 +225,11 @@ export function buildPrompt(
     `## Dos\n${dos}`,
     `## Don'ts\n${donts}`,
     `## SEO spec\n${JSON.stringify(template.seoSpec ?? {}, null, 2)}`,
+    ...(requiredSections.length > 0
+      ? [
+          `## Required sections\nThe body must contain each of these as an ## heading, worded exactly as given:\n${requiredSections.map((heading) => `- ${heading}`).join('\n')}`,
+        ]
+      : []),
     ...(example
       ? [
           `## Example\nA finished piece in this template's shape, about a different subject. Follow its structure, section order, and register. Do not reuse its wording, and do not carry over any of its facts — they belong to that article, not this one.\n\n${example}`,
@@ -226,14 +244,14 @@ export function buildPrompt(
     ...gapsBlock(research, tenant, article.revisionNotes),
     companyMentionsBlock(companyMentionsOf(template), tenant),
     `# Output`,
-    `Return a JSON object with exactly these keys: title, slug, titleTag, metaDescription, ogTitle, ogDescription, ogImage, faqItems (array of {question, answer}), bodyMarkdown.`,
+    `Return a JSON object with exactly these keys: title, slug, titleTag, metaDescription, ogTitle, ogDescription, faqItems (array of {question, answer}), bodyMarkdown.`,
     `bodyMarkdown uses ## for sections and ### for subsections, never # (the title is the page H1). Respect the SEO spec limits and the outline's section headings.`,
     'In bodyMarkdown use only this markdown, because it is all the page renders: paragraphs (one per line, blank line between), ## and ### headings, bullet lists (lines starting with "- "), numbered lists ("1. "), quotes ("> "), **bold**, *italic*, `code`, and links as [descriptive anchor](https://example.com) with an http(s) or site-relative / URL. No tables, images, HTML, horizontal rules or nested lists; they would print as raw text.',
     ...(brandVoice ? ['Every field must follow the brand voice, not only bodyMarkdown.'] : []),
     // Only when there is a bank to cite. Asking for refs a workspace has no
     // entries for teaches the model to invent them, and an invented ref is a
     // fabricated citation dressed up as a checked one.
-    ...(hasEvidenceBank
+    ...(hasCitableEvidence
       ? [
           'Put an evidence ref in square brackets at the end of any sentence that states a first-party fact, e.g. [E3].',
         ]

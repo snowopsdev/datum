@@ -77,7 +77,6 @@ function dto(over: Partial<BrandVoiceDTO> = {}): BrandVoiceDTO {
     onboardingStep: 9,
     activatedAt: '2026-09-01T10:00:00.000Z',
     activatedBy: 'system',
-    sourceFile: null,
     updatedAt: '2026-09-01T10:00:00.000Z',
     ...over,
   }

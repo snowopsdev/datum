@@ -255,7 +255,7 @@ export function unjudgedSignals(): JudgeDerived {
 }
 
 /** The signals half of a claim record, in the shape `scoreClaim`/`scoreDocument` take. */
-export function toClaimSignals(input: ClaimInput): ClaimSignals {
+function toClaimSignals(input: ClaimInput): ClaimSignals {
   return {
     id: input.claim.id,
     kind: input.claim.type,

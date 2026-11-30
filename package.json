@@ -27,6 +27,6 @@
     "pipeline:report": "npm run report --workspace pipeline --",
     "typecheck": "npm run typecheck --workspace cms && npm run typecheck --workspace pipeline",
     "lint": "npm run lint --workspace cms",
-    "test": "npm run test --workspace pipeline && npm run test:int --workspace cms"
+    "test": "npm run test --workspace pipeline && npm run test:unit --workspace cms && npm run test:int --workspace cms"
   }
 }

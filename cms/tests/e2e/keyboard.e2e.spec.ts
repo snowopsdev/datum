@@ -1,11 +1,14 @@
 import { test, expect, type Locator } from '@playwright/test'
 
+import { signInCookies } from '../helpers/login'
 import { cleanupOpsUser, opsPayload, opsTestUser, seedOpsUser } from '../helpers/seedContentOps'
 
-
 test.describe('Keyboard access: skip link and focus ring', () => {
-  test.beforeAll(async () => {
+  // One sign-in for the file; each test still gets a fresh context.
+  let cookies: Awaited<ReturnType<typeof signInCookies>>
+  test.beforeAll(async ({ browser }) => {
     await seedOpsUser(await opsPayload())
+    cookies = await signInCookies(browser, opsTestUser)
   })
 
   test.afterAll(async () => {
@@ -13,11 +16,7 @@ test.describe('Keyboard access: skip link and focus ring', () => {
   })
 
   test.beforeEach(async ({ page }) => {
-    await page.goto('/admin/login')
-    await page.fill('#field-email', opsTestUser.email)
-    await page.fill('#field-password', opsTestUser.password)
-    await page.click('button[type="submit"]')
-    await page.waitForURL((url) => !url.pathname.endsWith('/login'))
+    await page.context().addCookies(cookies)
   })
 
   test('first Tab lands on "Skip to content", which moves focus to #ops-main', async ({ page }) => {

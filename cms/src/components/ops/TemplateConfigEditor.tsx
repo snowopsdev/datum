@@ -14,6 +14,7 @@ import { unwrap } from './actionResult'
 import { createTemplateAction, saveTemplateConfigAction } from './templateActions'
 import type { TemplateConfigDTO } from './templateTypes'
 import { useDirtyGuard } from './useDirtyGuard'
+import { settle } from './settle'
 import './ops.css'
 
 type Tab = 'outline' | 'rules' | 'seo' | 'examples'
@@ -181,23 +182,25 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
   const createNow = () => {
     setMessage(null)
     setError(null)
-    startTransition(async () => {
-      const result = await createTemplateAction(newName)
-      if (!result.ok) {
-        setError(result.error)
-        return
-      }
-      const created = result.template
-      setNewName('')
-      setAdding(false)
-      // `loadTemplate` is what moves both the selection *and* every editor field.
-      // Pushing the URL alone would not: this component does not remount, so
-      // `initialId` is only read once and the panel would keep showing whichever
-      // template was open when the form was submitted.
-      loadTemplate(created)
-      setMessage(`Created ${created.name}. Fill in its outline, rules and required sections below.`)
-      router.refresh()
-    })
+    startTransition(() =>
+      settle(async () => {
+        const result = await createTemplateAction(newName)
+        if (!result.ok) {
+          setError(result.error)
+          return
+        }
+        const created = result.template
+        setNewName('')
+        setAdding(false)
+        // `loadTemplate` is what moves both the selection *and* every editor field.
+        // Pushing the URL alone would not: this component does not remount, so
+        // `initialId` is only read once and the panel would keep showing whichever
+        // template was open when the form was submitted.
+        loadTemplate(created)
+        setMessage(`Created ${created.name}. Fill in its outline, rules and required sections below.`)
+        router.refresh()
+      }, setError),
+    )
   }
 
   const newTemplateForm = (

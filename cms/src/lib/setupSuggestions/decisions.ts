@@ -40,8 +40,17 @@ export async function completeSuggestionAfterEdit(
   target: 'brand-voice' | 'evidence-bank',
 ) {
   if (!id) return
-  const row = await payload.findByID({ collection: 'setup-suggestions', id, overrideAccess: true })
+  // Disabled errors: a suggestion deleted (or never real) since the editor
+  // opened is nothing to complete, and must not fail the edit that was saved.
+  const row = await payload.findByID({
+    collection: 'setup-suggestions',
+    id,
+    depth: 0,
+    overrideAccess: true,
+    disableErrors: true,
+  })
   if (
+    !row ||
     row.status !== 'open' ||
     row.target !== target ||
     !['not_trait', 'rejected_ref'].includes(row.kind ?? '')

@@ -10,7 +10,7 @@
  * (and one long run's) is large enough that hydrating every row to reduce it
  * in memory would be wasteful, so the reports page and the run bar's activity
  * use that query, a single Drizzle `GROUP BY`, instead of calling `stageKpis`
- * — the two are kept in step by `opsKpis.int.spec.ts` (this reducer) and
+ * — the two are kept in step by `opsKpis.spec.ts` (this reducer) and
  * `adminPerformance.int.spec.ts` (that query) rather than by shared code.
  */
 

@@ -10,6 +10,7 @@ import { ContentRunForm } from './ContentRunForm'
 import { TopicDiscovery } from './TopicDiscovery'
 import { announceRunQueued } from './runQueued'
 import { createTopicsAction } from './topicDiscoveryActions'
+import { settle } from './settle'
 import './ops.css'
 
 export type TemplateCard = {
@@ -118,29 +119,31 @@ export function NewContentFlow({ templates, mode, pipelineReady, runActive, bloc
     if (!chosen || !pipelineReady) return
     setError(null)
     setConfirming(false)
-    startTransition(async () => {
-      const result = await createTopicsAction({
-        keywords: [keyword],
-        templateId: chosen.id,
-        confirmLiveCost,
-      })
-      if (!result.ok) {
-        setError(result.error)
-        return
-      }
-      if (!result.researchQueued) {
-        // The piece exists; nothing is going to move it. Name what is in the
-        // way rather than opening a page that looks idle for no stated reason.
-        setError(
-          `Created "${result.primary}", but research did not start. ${
-            result.researchBlockedReason ?? 'The workspace is not ready to run.'
-          }`,
-        )
-        return
-      }
-      announceRunQueued({ runId: result.runId })
-      router.push(`/admin/ops/articles/${result.articleId}`)
-    })
+    startTransition(() =>
+      settle(async () => {
+        const result = await createTopicsAction({
+          keywords: [keyword],
+          templateId: chosen.id,
+          confirmLiveCost,
+        })
+        if (!result.ok) {
+          setError(result.error)
+          return
+        }
+        if (!result.researchQueued) {
+          // The piece exists; nothing is going to move it. Name what is in the
+          // way rather than opening a page that looks idle for no stated reason.
+          setError(
+            `Created "${result.primary}", but research did not start. ${
+              result.researchBlockedReason ?? 'The workspace is not ready to run.'
+            }`,
+          )
+          return
+        }
+        announceRunQueued({ runId: result.runId })
+        router.push(`/admin/ops/articles/${result.articleId}`)
+      }, setError),
+    )
   }
 
   /**

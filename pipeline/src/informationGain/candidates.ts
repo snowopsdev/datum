@@ -10,6 +10,7 @@
 import type { Payload } from 'payload'
 
 import type { EvidenceSourceCandidate } from '../../../cms/src/payload-types'
+import { mapWithConcurrency } from '../corpus/concurrency'
 
 import { mergeSightings, suggestClass, type CandidateSighting } from './lib'
 
@@ -61,6 +62,7 @@ async function upsertDomain(
       await payload.create({
         collection: 'evidence-source-candidates',
         overrideAccess: true,
+        depth: 0,
         data: {
           domain,
           status: 'pending',
@@ -129,12 +131,11 @@ export async function recordCandidateSightings(
     overrideAccess: true,
   })
   const existingByDomain = new Map(docs.map((doc) => [doc.domain, doc]))
-  let created = 0
-  let updated = 0
-  for (const [domain, group] of byDomain) {
-    const result = await upsertDomain(payload, domain, group, existingByDomain.get(domain) ?? null)
-    if (result === 'created') created += 1
-    else updated += 1
-  }
-  return { created, updated }
+  // Each domain is its own row, so a few are written at a time; a duplicate-key
+  // race between two of them is already handled by `upsertDomain`.
+  const results = await mapWithConcurrency([...byDomain], 4, ([domain, group]) =>
+    upsertDomain(payload, domain, group, existingByDomain.get(domain) ?? null),
+  )
+  const created = results.filter((result) => result === 'created').length
+  return { created, updated: results.length - created }
 }

@@ -32,6 +32,7 @@ export const CostLog: CollectionConfig = {
       name: 'article',
       type: 'relationship',
       relationTo: 'articles',
+      maxDepth: 0,
     },
     {
       name: 'stage',

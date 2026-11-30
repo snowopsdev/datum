@@ -5,6 +5,7 @@ import React, { useState, useTransition } from 'react'
 
 import { startContentRunAction } from './contentRunActions'
 import { announceRunQueued } from './runQueued'
+import { settle } from './settle'
 
 type Props = {
   templates: Array<{ id: number; name: string }>
@@ -41,18 +42,20 @@ export function ContentRunForm({
   function submit(event: React.FormEvent) {
     event.preventDefault()
     setMessage(null)
-    startTransition(async () => {
-      const result = await startContentRunAction({
-        templateId: chosenTemplateId,
-        count,
-        confirmLiveCost,
-      })
-      setMessage(result.ok ? `Run ${result.runId.slice(0, 8)} queued.` : result.error)
-      if (result.ok) {
-        announceRunQueued({ runId: result.runId })
-        router.refresh()
-      }
-    })
+    startTransition(() =>
+      settle(async () => {
+        const result = await startContentRunAction({
+          templateId: chosenTemplateId,
+          count,
+          confirmLiveCost,
+        })
+        setMessage(result.ok ? `Run ${result.runId.slice(0, 8)} queued.` : result.error)
+        if (result.ok) {
+          announceRunQueued({ runId: result.runId })
+          router.refresh()
+        }
+      }, setMessage),
+    )
   }
 
   return (

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ownedKey, storageKey } from '@/components/ops/dirtyGuardCore'
@@ -11,6 +11,8 @@ import { ICP_FIXTURE } from '@/lib/tenant/fixtures'
  * The audience editor's save lifecycle: a failed call shows instead of
  * vanishing, the first save of a new audience carries the step across the
  * remount its new URL causes, and an activation result is not lost with it.
+ * An active audience must also stay complete: `gateIcpActivation` refuses a
+ * save that would leave it otherwise, so the editor must not offer one either.
  */
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -235,4 +237,35 @@ it('adopts the version a refused activation wrote, so the next Save is not stale
     fireEvent.click(screen.getAllByRole('button', { name: /^Save( \d+ changes?)?$/ })[0])
   })
   expect(mocks.save).toHaveBeenCalledWith(3, expect.anything(), '2026-09-03T12:00:00.000Z')
+})
+
+it('offers no save of any kind for an active audience edited into an incomplete one', async () => {
+  render(
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(IcpEditor, {
+        record: {
+          ...ICP_FIXTURE,
+          id: 1,
+          status: 'active',
+          updatedAt: '2026-09-01T10:00:00.000Z',
+          updatedAtLabel: '1 Sep 2026',
+          editHref: '/admin/collections/icps/1',
+        },
+        sitePagesFetchedAt: null,
+        hasOtherActiveAudience: false,
+      }),
+      React.createElement('a', { href: '/admin/ops/content' }, 'Content'),
+    ),
+  )
+  fireEvent.change(screen.getByLabelText(/^Who are they, in one line\?/), {
+    target: { value: '' },
+  })
+
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('link', { name: 'Content' }))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(within(dialog).queryByRole('button', { name: 'Save and leave' })).toBeNull()
+  expect(within(dialog).getByRole('button', { name: 'Leave' })).toBeTruthy()
 })

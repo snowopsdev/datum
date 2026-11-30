@@ -394,6 +394,27 @@ it('QA signals accumulate across scans and repeated passes do not increase the a
     ),
   ).toBe(true)
 })
+it('reads every suggestion and every audit row, not a first page of ten', async () => {
+  // More open suggestions than one default page, so the one this scan updates
+  // is only found if the whole table was read; otherwise the scan would create
+  // it again and trip the unique signature.
+  await Promise.all(Array.from({ length: 12 }, () => make('banned_word', { phrase: 'filler' })))
+  const phrase =
+    'tidal ' +
+    randomUUID()
+      .replaceAll('-', '')
+      .replace(/\d/g, (n) => String.fromCharCode(97 + Number(n)))
+  const signature = `banned_word:${phrase} advice`
+  // Twelve articles, one audit row each: a count of twelve proves the history
+  // read did not stop at ten rows either.
+  for (let i = 0; i < 12; i++) await signalArticle(phrase)
+  await collectSetupSuggestions(payload)
+  expect((await find(signature))?.count).toBe(12)
+
+  await signalArticle(phrase)
+  await expect(collectSetupSuggestions(payload)).resolves.toMatchObject({ created: 0 })
+  expect((await find(signature))?.count).toBe(13)
+})
 it('reads only the published-article fields the comparison uses', async () => {
   const article = await signalArticle()
   await payload.update({

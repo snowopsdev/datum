@@ -290,7 +290,11 @@ export async function recoverStaleRuns(
 
   const failedJobs: Array<number | string> = []
   /** Release one job, still only if it is processing; `req` keeps it in the caller's transaction. */
-  const releaseJob = async (job: (typeof jobs)[number], runId: string, req?: PayloadRequest) => {
+  const releaseJob = async (
+    job: (typeof jobs)[number],
+    runId: string | null,
+    req?: PayloadRequest,
+  ) => {
     const result = await payload.update({
       collection: 'payload-jobs',
       where: { and: [{ id: { equals: job.id } }, { processing: { equals: true } }] },
@@ -299,7 +303,10 @@ export async function recoverStaleRuns(
         hasError: true,
         totalTried: (job.totalTried ?? 0) + 1,
         error: {
-          message: `Released by recover-stale-runs: run ${runId} stopped responding.`,
+          message:
+            runId == null
+              ? 'Released by recover-stale-runs: the job names no run, so nothing could ever settle it.'
+              : `Released by recover-stale-runs: run ${runId} stopped responding.`,
         },
       },
       depth: 0,
@@ -373,19 +380,36 @@ export async function recoverStaleRuns(
     }
   }
 
+  // The jobs still holding the key that the queue has not touched since the
+  // cutoff. A job whose input names no run can never be settled by a worker,
+  // so it is released outright; left processing it would wedge the
+  // `content-pipeline` concurrency key forever.
+  const staleJobs: Array<{ job: (typeof jobs)[number]; runId: string }> = []
   for (const job of jobs) {
-    const runId = jobRunId(job)
-    if (runId == null || recoveredRuns.includes(runId)) continue
     if (new Date(job.updatedAt) >= cutoff) continue
+    const runId = jobRunId(job)
+    if (runId == null) {
+      if (await releaseJob(job, null)) failedJobs.push(job.id)
+      continue
+    }
+    if (!recoveredRuns.includes(runId)) staleJobs.push({ job, runId })
+  }
+  const runsById = new Map<string, { id: number; runId: string }>()
+  if (staleJobs.length > 0) {
     const { docs } = await payload.find({
       collection: 'pipeline-runs',
-      where: { runId: { equals: runId } },
+      where: { runId: { in: [...new Set(staleJobs.map(({ runId }) => runId))] } },
       select: { runId: true },
-      limit: 1,
+      pagination: false,
+      limit: 0,
       depth: 0,
       overrideAccess: true,
     })
-    const run = docs[0]
+    for (const run of docs) runsById.set(run.runId, run)
+  }
+
+  for (const { job, runId } of staleJobs) {
+    const run = runsById.get(runId)
     if (!run) {
       if (await releaseJob(job, runId)) failedJobs.push(job.id)
       continue

@@ -46,7 +46,6 @@ export function PositioningEditor({
 }) {
   const [content, setContent] = useState(initial)
   const [step, setStep] = useState(0)
-  const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
@@ -88,7 +87,6 @@ export function PositioningEditor({
     onError: setError,
     save: async (_baseline, version) => {
       setError(null)
-      setMessage(null)
       const result = await savePositioningAction(content, version)
       if (!result.ok) {
         setError(result.error)
@@ -150,7 +148,6 @@ export function PositioningEditor({
       problems={current === 'review' ? problems : []}
       problemsTitle="A finished position still needs"
       error={error}
-      message={message}
       guard={guard}
       onSave={save}
       actions={<SaveButton guard={guard} onClick={save} pending={pending} />}

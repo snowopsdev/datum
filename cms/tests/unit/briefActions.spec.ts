@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// Same harness as articleActions.int.spec: no Next request scope, no Payload boot.
+// Same harness as articleActions.spec: no Next request scope, no Payload boot.
 const authMock = vi.fn(async () => ({ user: { id: 7, email: 'editor@example.com' } }))
 const findByIDMock = vi.fn(async (_args: unknown) => ({}) as never)
 const updateMock = vi.fn(async (_args: unknown) => ({}) as never)
-/** Active-run lookup in `queueRunForArticles`: nothing is carrying the article by default. */
 const findMock = vi.fn(async (_args: unknown) => ({ docs: [] }) as never)
 const createRunMock = vi.fn(async (_payload: unknown, _user: unknown, _input: unknown) => undefined)
 /** Two active audiences, so a brief has something to switch between. */
@@ -58,6 +57,7 @@ vi.mock('@/lib/loadWorkspaceReadiness', () => ({
 
 const { approveBriefAction, revisitBriefAction, saveBriefAction } =
   await import('@/components/ops/briefActions')
+const { ArticleInActiveRunError } = await import('@/lib/createPipelineRun')
 
 /** The `updatedAt` the editor in these tests opened the brief at. */
 const LOADED = '2026-01-01T10:00:00.000Z'
@@ -267,14 +267,13 @@ describe('approveBriefAction', () => {
 
   it('reports a research run that still lists the piece instead of promising writing', async () => {
     findByIDMock.mockResolvedValue(atBrief())
-    findMock.mockResolvedValueOnce({ docs: [{ runId: 'research-run' }] } as never)
+    createRunMock.mockRejectedValueOnce(new ArticleInActiveRunError('research-run', 1))
     const result = await approveBriefAction(1, edits)
     expect(result).toEqual({
       ok: true,
       message:
         'Brief approved. The research run has not finished yet — run the next stage once it has.',
     })
-    expect(createRunMock).not.toHaveBeenCalled()
   })
 
   it('uses the shared gate wording when the runtime is not configured', async () => {

@@ -1,4 +1,5 @@
 import { auditActor, changedFieldsOf, humanize } from './auditFields'
+import { sameValue } from './sameValue'
 import type { CollectionAfterChangeHook, GlobalAfterChangeHook, JsonObject } from 'payload'
 
 /** Annotate a governance write with the authenticated actor and action. */
@@ -64,8 +65,6 @@ export function auditGovernanceChange(
           : `${eventPrefix}_updated`)
     const actorType = supplied?.actorType ?? (user ? 'user' : 'system')
     const actor = supplied?.actor ?? auditActor(user)
-    const changedFields = changedFieldsOf(data, previousDoc, operation)
-
     await req.payload.create({
       collection: 'governance-audit',
       data: {
@@ -75,7 +74,9 @@ export function auditGovernanceChange(
         actorType,
         actor,
         ...statusTransition,
-        details: supplied?.details ?? { changedFields },
+        details: supplied?.details ?? {
+          changedFields: changedFieldsOf(data, previousDoc, operation),
+        },
       },
       overrideAccess: true,
       req,
@@ -106,7 +107,7 @@ export function auditGlobalChange(slug: string, eventPrefix: string): GlobalAfte
     const changedFields = Object.keys(data ?? {}).filter(
       (field) =>
         !IGNORED_GLOBAL_FIELDS.includes(field) &&
-        JSON.stringify((data as JsonObject)[field]) !== JSON.stringify(previous?.[field]),
+        !sameValue((data as JsonObject)[field], previous?.[field]),
     )
     if (changedFields.length === 0 && !supplied) return doc
 

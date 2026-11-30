@@ -8,6 +8,7 @@ import { approveBriefAction, type BriefEdits, saveBriefAction } from './briefAct
 import { LeaveDialog, RestoreNotice, SaveButton, UnsavedBar } from './DirtyGuardUi'
 import { announceRunQueued } from './runQueued'
 import { useDirtyGuard } from './useDirtyGuard'
+import { settle } from './settle'
 import type { BriefAngleOption } from '../../../../pipeline/src/brief'
 import './ops.css'
 
@@ -107,6 +108,8 @@ export function BriefEditor({
       notes: 'the notes',
       icpId: 'the audience',
     },
+    // A save that throws (offline, a stale action id) says so here.
+    onError: (text) => setMessage({ ok: false, text }),
     save: async () => {
       setMessage(null)
       const result = await saveBriefAction(articleId, edits(), loadedAt.current)
@@ -200,17 +203,22 @@ export function BriefEditor({
   const approve = (confirmLiveCost: boolean) => {
     setMessage(null)
     setConfirming(false)
-    startTransition(async () => {
-      const sent = edits()
-      const result = await approveBriefAction(articleId, sent, { confirmLiveCost })
-      setMessage({ ok: result.ok, text: result.ok ? result.message : result.error })
-      if (result.ok) {
-        // Approved with these edits: the piece moves on, so nothing is left unsaved.
-        guard.markSaved(sent)
-        if (result.runId) announceRunQueued({ runId: result.runId })
-        router.refresh()
-      }
-    })
+    startTransition(() =>
+      settle(
+        async () => {
+          const sent = edits()
+          const result = await approveBriefAction(articleId, sent, { confirmLiveCost })
+          setMessage({ ok: result.ok, text: result.ok ? result.message : result.error })
+          if (result.ok) {
+            // Approved with these edits: the piece moves on, so nothing is left unsaved.
+            guard.markSaved(sent)
+            if (result.runId) announceRunQueued({ runId: result.runId })
+            router.refresh()
+          }
+        },
+        (text) => setMessage({ ok: false, text }),
+      ),
+    )
   }
 
   return (

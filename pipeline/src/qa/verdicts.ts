@@ -3,6 +3,8 @@
  * unit-testable and the pass/fail rule lives in one place.
  */
 
+import { normaliseEvidenceRef } from '../../../cms/src/lib/tenant/evidenceBank'
+
 export interface FactCheckVerdict {
   passed: boolean
   notes: string
@@ -129,7 +131,8 @@ export function parseEvidenceCheck(json: unknown): EvidenceCheckVerdict {
     if (excerpt === '') continue
     const status = typeof v.status === 'string' ? v.status : ''
     if (!CLAIM_STATUSES.includes(status)) continue
-    const ref = typeof v.ref === 'string' && v.ref.trim() !== '' ? v.ref.trim() : null
+    // `r1` and `[R1]` are the bank's `R1`; anything else must match the bank as written.
+    const ref = typeof v.ref === 'string' ? normaliseEvidenceRef(v.ref) || null : null
     claims.push({
       excerpt,
       kind: v.kind === 'competitor' ? 'competitor' : 'first_party',
@@ -214,7 +217,7 @@ export function decideEvidence(
 }
 
 /** Which findings send an article back, in the order a writer should fix them. */
-export function failingEvidenceFindings(
+function failingEvidenceFindings(
   findings: EvidenceClaimFinding[],
   policy: EvidencePolicy = {},
 ): EvidenceClaimFinding[] {

@@ -29,7 +29,13 @@ export interface LlmResult {
 }
 
 export interface LlmClient {
-  completeJSON(stage: LlmStage, request: LlmRequest, model: string): Promise<LlmResult>
+  /** `signal` cancels the in-flight provider request when the run's lease is lost. */
+  completeJSON(
+    stage: LlmStage,
+    request: LlmRequest,
+    model: string,
+    signal?: AbortSignal,
+  ): Promise<LlmResult>
 }
 
 export interface LlmBilled {
@@ -164,15 +170,22 @@ async function completeJSONAnthropic(
   request: LlmRequest,
   model: string,
   sdk: LlmSdkClients,
+  signal?: AbortSignal,
 ): Promise<LlmResult> {
+  // Same headroom as the OpenAI path: a web-search batch cites full URLs per
+  // claim and runs far longer than the non-search stages.
+  const maxTokens = request.needWebSearch ? 32000 : 16000
   try {
-    const response = await (sdk.anthropic ?? getClient()).messages.create({
-      model,
-      max_tokens: 16000,
-      system: `${request.system}\n\n${JSON_ONLY}`,
-      messages: [{ role: 'user', content: request.user }],
-      ...(request.needWebSearch ? { tools: [webSearchToolFor(model)] } : {}),
-    })
+    const response = await (sdk.anthropic ?? getClient()).messages.create(
+      {
+        model,
+        max_tokens: maxTokens,
+        system: `${request.system}\n\n${JSON_ONLY}`,
+        messages: [{ role: 'user', content: request.user }],
+        ...(request.needWebSearch ? { tools: [webSearchToolFor(model)] } : {}),
+      },
+      { signal },
+    )
     const billed: LlmBilled = {
       provider: 'anthropic',
       model,
@@ -184,7 +197,7 @@ async function completeJSONAnthropic(
     }
     if (response.stop_reason === 'max_tokens') {
       throw new LlmReplyError(
-        `[llm:${stage}] reply truncated at max_tokens (16000) before it was complete`,
+        `[llm:${stage}] reply truncated at max_tokens (${maxTokens}) before it was complete`,
         'max_tokens',
         billed,
       )
@@ -239,30 +252,34 @@ async function completeJSONOpenAI(
   request: LlmRequest,
   model: string,
   sdk: LlmSdkClients,
+  signal?: AbortSignal,
 ): Promise<LlmResult> {
   try {
-    const response = await (sdk.openai ?? getOpenAI()).responses.create({
-      model,
-      instructions: `${request.system}\n\n${JSON_ONLY}`,
-      // `JSON_ONLY` is repeated on the input, not just the instructions:
-      // `text.format: json_object` is rejected outright unless the word "json"
-      // appears in the *input messages*, and `instructions` does not count.
-      // Without this the call fails with a 400 for every prompt whose user text
-      // does not happen to mention JSON — which is most of them.
-      input: `${request.user}\n\n${JSON_ONLY}`,
-      // The web-search stages answer for a whole batch of claims and cite full
-      // URLs per claim, which runs far longer than the non-search stages; at
-      // 16k they get cut off mid-object and the truncated text then fails to
-      // parse. Give them room rather than losing the whole (paid) call.
-      max_output_tokens: request.needWebSearch ? 32000 : 16000,
-      // JSON mode and the web-search tool are mutually exclusive — the API
-      // rejects the pair with "Web Search cannot be used with JSON mode". The
-      // search stages therefore fall back to the same contract the Anthropic
-      // path uses everywhere: ask for JSON in the prompt and parse defensively.
-      ...(request.needWebSearch
-        ? { tools: [{ type: 'web_search' as const }] }
-        : { text: { format: { type: 'json_object' as const } } }),
-    })
+    const response = await (sdk.openai ?? getOpenAI()).responses.create(
+      {
+        model,
+        instructions: `${request.system}\n\n${JSON_ONLY}`,
+        // `JSON_ONLY` is repeated on the input, not just the instructions:
+        // `text.format: json_object` is rejected outright unless the word "json"
+        // appears in the *input messages*, and `instructions` does not count.
+        // Without this the call fails with a 400 for every prompt whose user text
+        // does not happen to mention JSON — which is most of them.
+        input: `${request.user}\n\n${JSON_ONLY}`,
+        // The web-search stages answer for a whole batch of claims and cite full
+        // URLs per claim, which runs far longer than the non-search stages; at
+        // 16k they get cut off mid-object and the truncated text then fails to
+        // parse. Give them room rather than losing the whole (paid) call.
+        max_output_tokens: request.needWebSearch ? 32000 : 16000,
+        // JSON mode and the web-search tool are mutually exclusive — the API
+        // rejects the pair with "Web Search cannot be used with JSON mode". The
+        // search stages therefore fall back to the same contract the Anthropic
+        // path uses everywhere: ask for JSON in the prompt and parse defensively.
+        ...(request.needWebSearch
+          ? { tools: [{ type: 'web_search' as const }] }
+          : { text: { format: { type: 'json_object' as const } } }),
+      },
+      { signal },
+    )
     const finalText = response.output_text
     const billed: LlmBilled = {
       provider: 'openai',
@@ -347,12 +364,13 @@ function completeJSONLive(
   request: LlmRequest,
   model: string,
   sdk: LlmSdkClients,
+  signal?: AbortSignal,
 ): Promise<LlmResult> {
   switch (providerForModel(model)) {
     case 'openai':
-      return completeJSONOpenAI(stage, request, model, sdk)
+      return completeJSONOpenAI(stage, request, model, sdk, signal)
     case 'anthropic':
-      return completeJSONAnthropic(stage, request, model, sdk)
+      return completeJSONAnthropic(stage, request, model, sdk, signal)
     // `loadStageModels` rejects these before a run starts; this is the second
     // line of the same fence, for any caller that did not go through it.
     case 'unknown':
@@ -365,12 +383,12 @@ function completeJSONLive(
 /** Build a run-scoped adapter so queued runs do not depend on mutable module state. */
 export function createLlmClient(mode: 'mock' | 'live', sdk: LlmSdkClients = {}): LlmClient {
   return {
-    completeJSON(stage, request, model) {
+    completeJSON(stage, request, model, signal) {
       // `fixtureKey` must survive: a `claimExtraction` request without it gets
       // the whole `{ page, facets }` fixture object instead of the one it asked
       // for, and the parsers reject that.
       if (mode === 'mock') return completeJSONMock(stage, model, request.fixtureKey)
-      return completeJSONLive(stage, request, model, sdk)
+      return completeJSONLive(stage, request, model, sdk, signal)
     },
   }
 }
@@ -425,7 +443,12 @@ export async function completeJSONLogged(
   const mode = ctx.mode ?? (config.mockMode ? 'mock' : 'live')
   let result: LlmResult
   try {
-    result = await (ctx.llm ?? createLlmClient(mode)).completeJSON(stage, request, ctx.models[stage])
+    result = await (ctx.llm ?? createLlmClient(mode)).completeJSON(
+      stage,
+      request,
+      ctx.models[stage],
+      ctx.signal,
+    )
   } catch (error) {
     // The provider answered and billed, but the reply was unusable. The row
     // goes in before the error is rethrown so the spend is on record and the
@@ -453,6 +476,7 @@ async function writeCostRow(
     await ctx.payload.create({
       collection: 'cost-log',
       overrideAccess: true,
+      depth: 0,
       data: {
         pipelineRunId: ctx.runId,
         article: articleId,

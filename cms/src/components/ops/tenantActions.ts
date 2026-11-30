@@ -112,7 +112,7 @@ async function updateIcpUnlessStale(
 /** Refuse a whole-document global save over a newer one. */
 async function globalMovedOn(
   payload: Payload,
-  slug: 'positioning' | 'evidence-bank',
+  slug: 'positioning' | 'evidence-bank' | 'workspace-profile',
   opened: string | null | undefined,
 ): Promise<boolean> {
   if (!opened) return false
@@ -165,14 +165,8 @@ export async function saveWorkspaceProfileAction(
 ): Promise<WorkspaceSaveResult> {
   try {
     const { payload, user } = await requireUser('Sign in first.')
-    if (openedAt) {
-      const stored = await payload.findGlobal({
-        slug: 'workspace-profile',
-        select: { updatedAt: true },
-        depth: 0,
-        overrideAccess: true,
-      })
-      if (movedOn(stored, openedAt)) return { ok: false, error: STALE_MESSAGE }
+    if (await globalMovedOn(payload, 'workspace-profile', openedAt)) {
+      return { ok: false, error: STALE_MESSAGE }
     }
     const competitors = input.competitors
       .map((row) => ({ domain: normaliseDomain(row.domain), name: (row.name ?? '').trim() }))
@@ -657,6 +651,8 @@ async function upsertWorkspaceProfile(payload: Payload, operator: Operator): Pro
   const current = (await payload.findGlobal({
     slug: 'workspace-profile',
     depth: 0,
+    // Only the editable fields are compared; the crawled pages can be large.
+    select: { sitePages: false },
     overrideAccess: true,
   })) as unknown as Record<string, unknown>
   const blank = (value: unknown) => typeof value !== 'string' || value.trim() === ''
@@ -895,6 +891,11 @@ export async function runtimeStatusAction(): Promise<{
   /** Everything else unmet, already phrased as an instruction. */
   problems: string[]
 }> {
+  // Mock mode never calls a provider, so there is nothing it could be missing
+  // and the banner never shows: answer without reading anything.
+  if (modeFromEnv(process.env) === 'mock') {
+    return { mode: 'mock', ready: true, missing: [], problems: [] }
+  }
   try {
     const { payload } = await requireUser('Sign in first.')
     const [models, profile] = await Promise.all([
@@ -936,10 +937,13 @@ export async function runtimeStatusAction(): Promise<{
 export async function activateDefaultTenantAction(): Promise<TenantActionResult> {
   try {
     const { payload, user } = await requireUser('Sign in first.')
-    await upsertWorkspaceProfile(payload, user)
-    await fillDemoIcps(payload, user)
-    await upsertPositioning(payload, user)
-    await upsertEvidenceBank(payload, user)
+    // Four separate records, none of which reads another: filled together.
+    await Promise.all([
+      upsertWorkspaceProfile(payload, user),
+      fillDemoIcps(payload, user),
+      upsertPositioning(payload, user),
+      upsertEvidenceBank(payload, user),
+    ])
     // Reused rather than copied: the single-active cascade means two upserts
     // that disagreed about the fixture would keep archiving each other.
     const voice = await activateDefaultBrandVoice(payload, user)

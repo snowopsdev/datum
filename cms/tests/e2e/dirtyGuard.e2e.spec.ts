@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
 import { evidenceBankFixtureDoc } from '../../src/lib/tenant/fixtures'
+import { signInCookies } from '../helpers/login'
 import { cleanupOpsUser, opsPayload, opsTestUser, seedOpsUser } from '../helpers/seedContentOps'
-
 
 /**
  * F5: the unsaved-change guard on the editors that were silently losing edits.
@@ -10,8 +10,11 @@ import { cleanupOpsUser, opsPayload, opsTestUser, seedOpsUser } from '../helpers
  * seeded workspace as they expect.
  */
 test.describe('Unsaved-change guard', () => {
-  test.beforeAll(async () => {
+  // One sign-in for the file; each test still gets a fresh context.
+  let cookies: Awaited<ReturnType<typeof signInCookies>>
+  test.beforeAll(async ({ browser }) => {
     await seedOpsUser(await opsPayload())
+    cookies = await signInCookies(browser, opsTestUser)
   })
 
   test.afterAll(async () => {
@@ -19,11 +22,7 @@ test.describe('Unsaved-change guard', () => {
   })
 
   test.beforeEach(async ({ page }) => {
-    await page.goto('/admin/login')
-    await page.fill('#field-email', opsTestUser.email)
-    await page.fill('#field-password', opsTestUser.password)
-    await page.click('button[type="submit"]')
-    await page.waitForURL((url) => !url.pathname.endsWith('/login'))
+    await page.context().addCookies(cookies)
     // A form left dirty at the end of a test would hold the next navigation
     // behind the browser's own prompt.
     page.on('dialog', (dialog) => void dialog.accept())
@@ -36,6 +35,7 @@ test.describe('Unsaved-change guard', () => {
 
   async function openTemplates(page: Page) {
     await page.goto('/admin/ops/templates')
+    await expect(page.locator('aside.nav')).toHaveClass(/nav--nav-hydrated/)
     await expect(outline(page)).toBeVisible()
     // Hydrated: the Save button is a real button and starts disabled.
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
@@ -189,10 +189,9 @@ test.describe('Unsaved-change guard', () => {
 
   async function evidenceRestore(page: Page) {
     await page.goto('/admin/ops/setup/evidence')
+    await expect(page.locator('aside.nav')).toHaveClass(/nav--nav-hydrated/)
     const claim = page.locator('#eb-claims-0-claim')
     await expect(claim).toBeVisible()
-    // Hydrated before typing: on a cold dev server, text typed into the
-    // server-rendered textarea gets merged with what React then renders.
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
     const before = await claim.inputValue()
     await claim.fill(`${before} (draft)`)
@@ -201,6 +200,7 @@ test.describe('Unsaved-change guard', () => {
     await page.waitForTimeout(900)
 
     await page.reload()
+    await expect(page.locator('aside.nav')).toHaveClass(/nav--nav-hydrated/)
     await expect(page.getByText(/Restored the edit you hadn't saved, from \d+ minutes? ago/)).toBeVisible()
     await expect(page.locator('#eb-claims-0-claim')).toHaveValue(`${before} (draft)`)
     await expect(dirtyText(page)).toHaveText('1 unsaved change')
@@ -218,6 +218,7 @@ test.describe('Unsaved-change guard', () => {
     page,
   }) => {
     await page.goto('/admin/ops/setup/workspace')
+    await expect(page.locator('aside.nav')).toHaveClass(/nav--nav-hydrated/)
     await expect(page.getByRole('heading', { name: 'Workspace', level: 1 })).toBeVisible()
     const original = await page.locator('#ws-companyName').inputValue()
     try {

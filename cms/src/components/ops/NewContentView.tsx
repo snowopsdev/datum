@@ -19,6 +19,8 @@ export async function NewContentView(props: AdminViewServerProps) {
   const [{ docs }, setup] = await Promise.all([
     req.payload.find({
       collection: 'templates',
+      // The cards show these three; the outline and example are rich text.
+      select: { name: true, intent: true, requiredSections: true },
       depth: 0,
       limit: 50,
       pagination: false,

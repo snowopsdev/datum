@@ -11,6 +11,8 @@
  *   tsx scripts/ig-e2e-probe.ts state <articleId>     the article's status, decision, run and cost rows
  *   tsx scripts/ig-e2e-probe.ts candidates <domain…>  each domain's review-queue row, or `none`
  */
+import { NULL_QA_RESULTS } from '../../cms/src/components/ops/articleReset'
+import { CLEARED_INFORMATION_GAIN } from '../../cms/src/lib/articleReviewGate'
 import { initPayload } from '../src/payloadClient'
 
 /**
@@ -18,11 +20,23 @@ import { initPayload } from '../src/payloadClient'
  * last one. The `group` fields (`research`, `qaResults`, `informationGain`) are
  * spelled out key by key: Payload's beforeValidate walks a group's subfields, so
  * passing `null` for the group itself throws before the update is attempted.
+ * The QA and information-gain groups reuse the CMS's own reset values, so a
+ * field added there is cleared here too.
  */
 const CLEARED = {
   template: null,
   title: null,
+  slug: null,
   body: null,
+  titleTag: null,
+  metaDescription: null,
+  ogTitle: null,
+  ogDescription: null,
+  faqItems: [],
+  secondaryKeywords: [],
+  icp: null,
+  publishAt: null,
+  evidenceCitations: null,
   research: {
     rankingPagesSummary: null,
     commonSubtopics: [],
@@ -32,19 +46,10 @@ const CLEARED = {
     facets: null,
     gaps: null,
   },
-  qaResults: {
-    structural: { passed: null, violations: null },
-    factCheck: { passed: null, notes: null, sources: null },
-    qualitativeReview: {
-      passed: null,
-      notes: null,
-      voiceScore: null,
-      voiceNotes: null,
-      notTraitViolations: null,
-    },
-  },
+  qaResults: NULL_QA_RESULTS,
   brief: {
     angle: null,
+    angleOptions: null,
     audience: null,
     sections: [],
     mustCover: null,
@@ -58,17 +63,7 @@ const CLEARED = {
   revisionNotes: null,
   reviewNotes: null,
   reviewJustification: null,
-  informationGain: {
-    run: null,
-    decision: null,
-    policyVersion: null,
-    consensusCoverage: null,
-    verifiedGainUnits: null,
-    verificationRatio: null,
-    internalDuplicationRate: null,
-    verifiedNovelClaims: null,
-    scoredAt: null,
-  },
+  informationGain: CLEARED_INFORMATION_GAIN,
 }
 
 const [command, ...rest] = process.argv.slice(2)
@@ -240,5 +235,7 @@ if (command === 'candidates') {
   process.exit(0)
 }
 
-console.error(`Unknown command "${command ?? ''}". Expected "reset", "state" or "candidates".`)
+console.error(
+  `Unknown command "${command ?? ''}". Expected "reset", "approve-brief", "state" or "candidates".`,
+)
 process.exit(1)

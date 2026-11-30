@@ -40,6 +40,8 @@ export async function loadWorkspaceProfile(
     slug: 'workspace-profile',
     depth: 0,
     overrideAccess: true,
+    // The crawled site pages are the largest field and nothing here reads them.
+    select: { sitePages: false },
   })) as WorkspaceProfileDoc
   const profile = resolveWorkspaceProfile(doc, process.env, { mockDefault: mode === 'mock' })
   if (mode === 'live' && config.ahrefsApiKey && !profile.targetDomain) {

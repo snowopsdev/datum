@@ -1,7 +1,7 @@
 import type { CollectionConfig } from 'payload'
-import { APIError } from 'payload'
 
-import { normaliseDomain, SOURCE_QUALITY_CLASSES } from '../lib/informationGain'
+import { SOURCE_QUALITY_CLASSES } from '../lib/informationGain'
+import { normaliseDomainField } from '../lib/collectionHooks'
 import { auditGovernanceChange } from '../lib/governanceAudit'
 
 /**
@@ -28,18 +28,7 @@ export const EvidenceSources: CollectionConfig = {
     delete: () => false,
   },
   hooks: {
-    beforeValidate: [
-      ({ data }) => {
-        if (typeof data?.domain === 'string') {
-          const d = normaliseDomain(data.domain)
-          // APIError, not Error: this hook runs on a hand-edited admin form, and
-          // a plain Error surfaces as a 500 instead of a field validation message.
-          if (!d) throw new APIError('domain is required', 400)
-          data.domain = d
-        }
-        return data
-      },
-    ],
+    beforeValidate: [normaliseDomainField],
     afterChange: [auditGovernanceChange('evidence-sources', 'evidence_source')],
   },
   timestamps: true,

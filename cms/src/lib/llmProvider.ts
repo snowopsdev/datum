@@ -52,5 +52,5 @@ export function apiKeyForModel(
   env: Record<string, string | undefined>,
 ): string | undefined {
   const name = envVarNameForModel(model)
-  return name ? env[name] || undefined : undefined
+  return name ? env[name]?.trim() || undefined : undefined
 }

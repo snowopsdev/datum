@@ -271,6 +271,7 @@ export const Articles: CollectionConfig = {
     {
       name: 'faqItems',
       type: 'array',
+      admin: { description: SCORED_FIELD_DESCRIPTION },
       fields: [
         {
           name: 'question',

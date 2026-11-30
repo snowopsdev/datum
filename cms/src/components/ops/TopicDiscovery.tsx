@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import React, { useEffect, useState, useTransition } from 'react'
 
 import { announceRunQueued } from './runQueued'
+import { settle } from './settle'
 import {
   createTopicsAction,
   discoverTopicsAction,
@@ -66,16 +67,23 @@ export function TopicDiscovery({
 
   // Previous subjects survive leaving the screen, so coming back does not mean
   // retyping — and re-opening one is served from cache, costing no API units.
+  // Only while the list is on screen (no results showing): each new search
+  // adds to it, so it is read again when the results are cleared.
+  const showingResults = candidates !== null
   useEffect(() => {
+    if (showingResults) return
     let live = true
-    void recentSearchesAction().then((rows) => {
-      if (live) setRecent(rows)
-    })
-
-  return () => {
+    void recentSearchesAction()
+      .then((rows) => {
+        if (live) setRecent(rows)
+      })
+      .catch(() => {
+        /* The list is a shortcut; without it the search box still works. */
+      })
+    return () => {
       live = false
     }
-  }, [candidates])
+  }, [showingResults])
 
   const toggle = (keyword: string) => {
     setPicked((prev) => {
@@ -89,21 +97,23 @@ export function TopicDiscovery({
   const runSearch = (term: string, refresh = false) => {
     setError(null)
     setDone(null)
-    startTransition(async () => {
-      const result = await discoverTopicsAction(term, { refresh })
-      if (!result.ok) {
-        setError(result.error)
-        setCandidates(null)
-        return
-      }
-      setCandidates(result.candidates)
-      setSearchedFor(result.seed)
-      setSeed(result.seed)
-      setCached(result.cached)
-      setFetchedAt(result.fetchedAt)
-      setFitUnavailable(result.fitUnavailable ?? null)
-      setPicked(new Set())
-    })
+    startTransition(() =>
+      settle(async () => {
+        const result = await discoverTopicsAction(term, { refresh })
+        if (!result.ok) {
+          setError(result.error)
+          setCandidates(null)
+          return
+        }
+        setCandidates(result.candidates)
+        setSearchedFor(result.seed)
+        setSeed(result.seed)
+        setCached(result.cached)
+        setFetchedAt(result.fetchedAt)
+        setFitUnavailable(result.fitUnavailable ?? null)
+        setPicked(new Set())
+      }, setError),
+    )
   }
 
   const search = (event: React.FormEvent) => {
@@ -115,58 +125,61 @@ export function TopicDiscovery({
     setError(null)
     setDone(null)
     setConfirming(false)
-    startTransition(async () => {
-      // `picked` is a Set, ordered by click order, not opportunity — spreading
-      // it directly would let whichever keyword was ticked first become the
-      // primary. `candidates` is already sorted by fit and opportunity, so filter it
-      // instead of the Set to keep the highest-opportunity pick first, which
-      // is what `createTopicsAction` assumes and what the hint text below
-      // promises.
-      const orderedRows = (candidates ?? []).filter((c) => picked.has(c.keyword) && !c.alreadyTaken)
-      const ordered = orderedRows.map((c) => c.keyword)
-      // Every pick's audience, so the action can use whichever keyword ends up
-      // primary. An `off` fit names no audience worth writing for.
-      const icpIdByKeyword = Object.fromEntries(
-        orderedRows.map((c) => [c.keyword, c.fit !== 'off' ? (c.fitAudienceId ?? null) : null]),
-      )
-      const result = await createTopicsAction({
-        keywords: ordered,
-        templateId,
-        confirmLiveCost,
-        icpIdByKeyword,
-      })
-      if (!result.ok) {
-        setError(result.error)
-        return
-      }
-      setPicked(new Set())
-      if (!result.researchQueued) {
-        // The piece exists but nothing is going to move it, so say what is in
-        // the way rather than navigating to a page that looks idle for no
-        // stated reason.
-        setError(
-          `Created "${result.primary}", but research did not start. ${
-            result.researchBlockedReason ?? 'The workspace is not ready to run.'
-          }`,
+    startTransition(() =>
+      settle(async () => {
+        // `picked` is a Set, ordered by click order, not opportunity — spreading
+        // it directly would let whichever keyword was ticked first become the
+        // primary. `candidates` is already sorted by fit and opportunity, so filter it
+        // instead of the Set to keep the highest-opportunity pick first, which
+        // is what `createTopicsAction` assumes and what the hint text below
+        // promises.
+        const orderedRows = (candidates ?? []).filter((c) => picked.has(c.keyword) && !c.alreadyTaken)
+        const ordered = orderedRows.map((c) => c.keyword)
+        // Every pick's audience, so the action can use whichever keyword ends up
+        // primary. An `off` fit names no audience worth writing for.
+        const icpIdByKeyword = Object.fromEntries(
+          orderedRows.map((c) => [c.keyword, c.fit !== 'off' ? (c.fitAudienceId ?? null) : null]),
         )
-        return
-      }
-      setDone(`Created "${result.primary}". Researching it now — opening the piece.`)
-      // The piece is where everything happens next; go there rather than
-      // leaving the editor to find it in a list.
-      announceRunQueued({ runId: result.runId })
-      router.push(`/admin/ops/articles/${result.articleId}`)
-    })
+        const result = await createTopicsAction({
+          keywords: ordered,
+          templateId,
+          confirmLiveCost,
+          icpIdByKeyword,
+        })
+        if (!result.ok) {
+          setError(result.error)
+          return
+        }
+        setPicked(new Set())
+        if (!result.researchQueued) {
+          // The piece exists but nothing is going to move it, so say what is in
+          // the way rather than navigating to a page that looks idle for no
+          // stated reason.
+          setError(
+            `Created "${result.primary}", but research did not start. ${
+              result.researchBlockedReason ?? 'The workspace is not ready to run.'
+            }`,
+          )
+          return
+        }
+        setDone(`Created "${result.primary}". Researching it now — opening the piece.`)
+        // The piece is where everything happens next; go there rather than
+        // leaving the editor to find it in a list.
+        announceRunQueued({ runId: result.runId })
+        router.push(`/admin/ops/articles/${result.articleId}`)
+      }, setError),
+    )
   }
 
-    const candidateTable = (rows: TopicCandidate[]) => (
+  const hasFit = Boolean(candidates?.some((c) => c.fit))
+  const candidateTable = (rows: TopicCandidate[]) => (
             <div className="datum-ops__ig-table-wrap">
               <table className="datum-ops__ig-table">
                 <thead>
                   <tr>
                     <th scope="col">Pick</th>
                     <th scope="col">Topic</th>
-                    {candidates?.some(c=>c.fit) ? <th scope="col">Fit</th> : null}
+                    {hasFit ? <th scope="col">Fit</th> : null}
                     <th scope="col">Searches / mo</th>
                     <th scope="col">Difficulty</th>
                   </tr>
@@ -192,7 +205,7 @@ export function TopicDiscovery({
                           </span>
                         ) : null}
                       </td>
-                      {candidates?.some(c=>c.fit) ? <td><span className="datum-ops__pill" title={c.fitReason}>{c.fit}</span><br /><span className="datum-ops__hint">{c.fitReason}</span></td> : null}
+                      {hasFit ? <td><span className="datum-ops__pill" title={c.fitReason}>{c.fit}</span><br /><span className="datum-ops__hint">{c.fitReason}</span></td> : null}
                       <td>{compact(c.volume)}</td>
                       <td>
                         {c.difficulty}{' '}
@@ -220,7 +233,7 @@ export function TopicDiscovery({
         </p>
 
         <form className="datum-ops__period" onSubmit={search}>
-          <label className="datum-ops__field" style={{ flex: '1 1 320px', marginBottom: 0 }}>
+          <div className="datum-ops__field" style={{ flex: '1 1 320px', marginBottom: 0 }}>
             <label htmlFor="topic-seed">Subject</label>
             <input
               disabled={pending}
@@ -230,7 +243,7 @@ export function TopicDiscovery({
               type="text"
               value={seed}
             />
-          </label>
+          </div>
           <button
             className="datum-ops__btn datum-ops__btn--primary"
             disabled={pending}
@@ -304,7 +317,7 @@ export function TopicDiscovery({
             ) : (
               <>
                 <div className="datum-ops__period" style={{ marginTop: 16 }}>
-                  <label
+                  <div
                     className="datum-ops__field"
                     style={{ marginBottom: 0 }}
                     hidden={fixedTemplateId != null}
@@ -322,7 +335,7 @@ export function TopicDiscovery({
                         </option>
                       ))}
                     </select>
-                  </label>
+                  </div>
                   {confirming ? (
                     <>
                       <button

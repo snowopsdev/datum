@@ -99,6 +99,8 @@ async function refreshSitePages(): Promise<RefreshSitePagesResult> {
   const doc = (await payload.findGlobal({
     slug: 'workspace-profile',
     depth: 0,
+    // Only the domain is read here, and the stored crawl is what gets replaced.
+    select: { sitePages: false },
     overrideAccess: true,
   })) as WorkspaceProfileDoc
   const profile = resolveWorkspaceProfile(doc, process.env, { mockDefault: mode === 'mock' })
@@ -252,9 +254,9 @@ function assistError(e: unknown, fallback: string): string {
 async function loadAssistContext(
   payload: Awaited<ReturnType<typeof requireUser>>['payload'],
   icpId: number | undefined,
-): Promise<{ ctx: AssistContext; settings: LlmSettingsDoc }> {
+): Promise<AssistContext> {
   const mode = modeFromEnv(process.env)
-  const [profileDoc, voiceResult, icpResult, positioningDoc, evidenceDoc, settings] =
+  const [profileDoc, voiceResult, icpResult, positioningDoc, evidenceDoc] =
     await Promise.all([
       payload.findGlobal({ slug: 'workspace-profile', depth: 0, overrideAccess: true }),
       payload.find({
@@ -275,26 +277,22 @@ async function loadAssistContext(
       }),
       payload.findGlobal({ slug: 'positioning', depth: 0, overrideAccess: true }),
       payload.findGlobal({ slug: 'evidence-bank', depth: 0, overrideAccess: true }),
-      payload.findGlobal({ slug: 'llm-settings', depth: 0, overrideAccess: true }),
     ])
 
   const positioning = positioningContentOf(positioningDoc)
   const evidenceBank = evidenceBankContentOf(evidenceDoc)
   const voiceDoc = voiceResult.docs[0]
   return {
-    settings: settings as LlmSettingsDoc,
-    ctx: {
-      profile: resolveWorkspaceProfile(profileDoc as WorkspaceProfileDoc, process.env, {
-        mockDefault: mode === 'mock',
-      }),
-      brandVoice: voiceDoc ? brandVoiceContentOf(voiceDoc) : null,
-      icps: icpsFromDocs(icpResult.docs).filter(
-        (icp) => icpId === undefined || String(icp.id) !== String(icpId),
-      ),
-      positioning: positioningStatus(positioning) === 'missing' ? null : positioning,
-      evidenceBank: isEvidenceBankEmpty(evidenceBank) ? null : evidenceBank,
-      asOf: new Date().toISOString().slice(0, 10),
-    },
+    profile: resolveWorkspaceProfile(profileDoc as WorkspaceProfileDoc, process.env, {
+      mockDefault: mode === 'mock',
+    }),
+    brandVoice: voiceDoc ? brandVoiceContentOf(voiceDoc) : null,
+    icps: icpsFromDocs(icpResult.docs).filter(
+      (icp) => icpId === undefined || String(icp.id) !== String(icpId),
+    ),
+    positioning: positioningStatus(positioning) === 'missing' ? null : positioning,
+    evidenceBank: isEvidenceBankEmpty(evidenceBank) ? null : evidenceBank,
+    asOf: new Date().toISOString().slice(0, 10),
   }
 }
 
@@ -333,7 +331,13 @@ export async function assistAction(input: AssistInput): Promise<AssistResult> {
 
   const notes = typeof input.notes === 'string' ? input.notes : ''
   const request = { asset: input.asset, section: input.section, mode: input.mode }
-  const { ctx, settings } = await loadAssistContext(payload, input.icpId)
+  // The model decides mock mode, and a mock draft reads nothing else: the
+  // workspace context is loaded only for a call that will use it.
+  const settings = (await payload.findGlobal({
+    slug: 'llm-settings',
+    depth: 0,
+    overrideAccess: true,
+  })) as LlmSettingsDoc
   const model = resolveSetupAssistModel(settings, process.env).model
   const runId = `setup-assist:${randomUUID()}`
 
@@ -351,6 +355,7 @@ export async function assistAction(input: AssistInput): Promise<AssistResult> {
     return { ok: true, value, warnings, model, mock: true }
   }
 
+  const ctx = await loadAssistContext(payload, input.icpId)
   const { system, user } = buildAssistPrompt({ ...input, notes }, ctx)
   const pagesChars = ctx.profile.sitePages.reduce((total, page) => total + page.text.length, 0)
   const billing = { ...request, notesChars: notes.length, pagesChars }

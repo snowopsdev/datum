@@ -22,7 +22,7 @@
 
 import type { CorpusSnapshot } from '../../../cms/src/payload-types'
 import { completeJSONLogged } from '../llm'
-import { lexicalToPlainText, type RichText } from '../richtext'
+import { lexicalToMarkdown, lexicalToPlainText, type RichText } from '../richtext'
 import type { Stage, StageContext } from '../stages'
 
 import { intraDocumentNovelty } from './batching'
@@ -44,6 +44,7 @@ import {
   collectCandidateSightings,
   decidePolicy,
   estimateTokens,
+  excerptFoundIn,
   parseDraftClaims,
   scoreDocument,
   type BaselineClaim,
@@ -53,6 +54,30 @@ import {
 
 /** The three stages whose cost belongs to this scoring run. */
 const IG_COST_STAGES = ['claimExtraction', 'informationGainJudge', 'evidenceVerification']
+
+/**
+ * The draft as the claim extractor reads it, and as its replies are checked.
+ *
+ * The FAQ items are published copy too, so their claims are scored with the
+ * body's — the same text the internal corpus extracts from a published article.
+ * The prompt gets markdown, because the extractor is told to name the `##`
+ * heading each claim sits under and plain text has none; excerpts and the token
+ * count use plain text, which is what the excerpts are quoted from.
+ */
+export function draftTexts(article: {
+  body?: unknown
+  faqItems?: { question: string; answer: string }[] | null
+}): { prompt: string; plain: string } {
+  const body = article.body ? (article.body as RichText) : null
+  const faq = (article.faqItems ?? [])
+    .map((item) => `Q: ${item.question}\nA: ${item.answer}`)
+    .join('\n\n')
+  const join = (...parts: string[]) => parts.filter((part) => part.length > 0).join('\n\n')
+  return {
+    prompt: join(body ? lexicalToMarkdown(body) : '', faq ? `## FAQ\n\n${faq}` : ''),
+    plain: join(body ? lexicalToPlainText(body) : '', faq),
+  }
+}
 
 /** JSON columns carry no shape guarantee, so nothing about them is trusted. */
 const asArray = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : [])
@@ -101,7 +126,7 @@ export const informationGainStage: Stage = {
   async run(article, ctx) {
     const policy = ctx.policy.policy
     const scoredAt = new Date().toISOString()
-    const plainText = article.body ? lexicalToPlainText(article.body as RichText) : ''
+    const { prompt: draftText, plain: plainText } = draftTexts(article)
     const tokenCount = estimateTokens(plainText)
 
     // The article's own copy of the baseline, not the snapshot's: a snapshot can
@@ -120,7 +145,7 @@ export const informationGainStage: Stage = {
       user: draftClaimUser(
         { keyword: article.keyword, title: article.title ?? null },
         facets,
-        plainText,
+        draftText,
       ),
       fixtureKey: 'draft',
     })
@@ -128,6 +153,10 @@ export const informationGainStage: Stage = {
       extraction.json,
       plainText,
       new Set(facets.map((facet) => facet.id)),
+    ).map((claim) =>
+      claim.excerptFound || !excerptFoundIn(claim.excerpt, draftText)
+        ? claim
+        : { ...claim, excerptFound: true },
     )
 
     const judged = baselineAvailable
@@ -198,6 +227,7 @@ export const informationGainStage: Stage = {
     const run = await ctx.payload.create({
       collection: 'information-gain-runs',
       overrideAccess: true,
+      depth: 0,
       data: buildRunRow({
         articleId: article.id,
         pipelineRunId: ctx.runId,

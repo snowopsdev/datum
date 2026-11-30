@@ -23,7 +23,11 @@ import {
 } from '@/components/ops/dirtyGuardCore'
 import { LeaveDialog, RestoreNotice, SaveButton } from '@/components/ops/DirtyGuardUi'
 import { useDirtyGuard, type SavedResult } from '@/components/ops/useDirtyGuard'
-import { evidenceSaveMessage, parsedSaveMessage, workspaceSaveMessage } from '@/components/ops/saveMessages'
+import {
+  evidenceSaveMessage,
+  parsedSaveMessage,
+  workspaceSaveMessage,
+} from '@/components/ops/saveMessages'
 
 /**
  * F5: what counts as unsaved, the local copy, the restore rules, the leave
@@ -47,7 +51,8 @@ describe('dirty compare', () => {
   })
 
   it('lets an editor count in its own terms, and say nothing changed', () => {
-    const count = (value: number[], saved: number[]) => value.filter((n) => n > 0).length - saved.length
+    const count = (value: number[], saved: number[]) =>
+      value.filter((n) => n > 0).length - saved.length
     expect(changeCountOf([1, 0], [1], count)).toBe(0)
     expect(changeCountOf([1, 2, 0], [1], count)).toBe(1)
   })
@@ -133,7 +138,14 @@ describe('local copy', () => {
 
 describe('which clicks the leave guard stops', () => {
   beforeEach(() => window.history.replaceState({}, '', '/admin/ops/templates?id=1'))
-  const here = { get href() { return window.location.href }, get origin() { return window.location.origin } }
+  const here = {
+    get href() {
+      return window.location.href
+    },
+    get origin() {
+      return window.location.origin
+    },
+  }
   const click = (html: string, init: Partial<MouseEventInit> = {}) => {
     const holder = document.createElement('div')
     holder.innerHTML = html
@@ -150,7 +162,13 @@ describe('which clicks the leave guard stops', () => {
 
   it('lets modified clicks, other frames, downloads and other origins through', () => {
     const link = '<a href="/admin/ops/content">Content</a>'
-    for (const init of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+    for (const init of [
+      { metaKey: true },
+      { ctrlKey: true },
+      { shiftKey: true },
+      { altKey: true },
+      { button: 1 },
+    ]) {
       expect(click(link, init)).toBeNull()
     }
     expect(click('<a href="/admin/ops/content" target="_blank">x</a>')).toBeNull()
@@ -234,12 +252,14 @@ function Harness({
     h(RestoreNotice, { guard }),
     h('input', {
       'aria-label': 'a',
-      onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValue({ ...value, a: e.target.value }),
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+        setValue({ ...value, a: e.target.value }),
       value: value.a,
     }),
     h('input', {
       'aria-label': 'b',
-      onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValue({ ...value, b: e.target.value }),
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+        setValue({ ...value, b: e.target.value }),
       value: value.b,
     }),
     h(SaveButton, { guard, onClick: () => void guard.submit(), pending: false }),
@@ -302,7 +322,11 @@ describe('useDirtyGuard', () => {
     act(() => void vi.advanceTimersByTime(499))
     expect(stored()).toBeNull()
     act(() => void vi.advanceTimersByTime(1))
-    expect(stored()).toMatchObject({ value: { a: 'edited', b: 'two' }, savedAt: 'v1', at: NOW + 500 })
+    expect(stored()).toMatchObject({
+      value: { a: 'edited', b: 'two' },
+      savedAt: 'v1',
+      at: NOW + 500,
+    })
 
     // A later keystroke restarts the wait, and only the last value is written.
     type('a', 'edited again')
@@ -357,7 +381,11 @@ describe('useDirtyGuard', () => {
   })
 
   it('puts back an unsaved edit made on the version the server still has', () => {
-    writeLocalCopy(own('form:1'), { value: { a: 'mine', b: 'two' }, savedAt: 'v1', at: NOW - 2 * 60_000 })
+    writeLocalCopy(own('form:1'), {
+      value: { a: 'mine', b: 'two' },
+      savedAt: 'v1',
+      at: NOW - 2 * 60_000,
+    })
     render(harness())
     expect((screen.getByLabelText('a') as HTMLInputElement).value).toBe('mine')
     expect(screen.getByText("Restored the edit you hadn't saved, from 2 minutes ago.")).toBeTruthy()
@@ -369,13 +397,19 @@ describe('useDirtyGuard', () => {
   })
 
   it('asks instead of applying when the record was saved elsewhere since', () => {
-    writeLocalCopy(own('form:1'), { value: { a: 'mine', b: 'two' }, savedAt: 'v0', at: NOW - 5 * 60_000 })
+    writeLocalCopy(own('form:1'), {
+      value: { a: 'mine', b: 'two' },
+      savedAt: 'v0',
+      at: NOW - 5 * 60_000,
+    })
     const onReset = vi.fn()
     render(harness({ onReset }))
     expect(onReset).not.toHaveBeenCalled()
     expect((screen.getByLabelText('a') as HTMLInputElement).value).toBe('one')
     expect(
-      screen.getByText('You have an unsaved edit from 5 minutes ago, but this was saved elsewhere since.'),
+      screen.getByText(
+        'You have an unsaved edit from 5 minutes ago, but this was saved elsewhere since.',
+      ),
     ).toBeTruthy()
 
     // The question outlives the debounce: the copy is not thrown away unanswered.
@@ -388,7 +422,11 @@ describe('useDirtyGuard', () => {
   })
 
   it('can discard the older edit instead', () => {
-    writeLocalCopy(own('form:1'), { value: { a: 'mine', b: 'two' }, savedAt: 'v0', at: NOW - 60_000 })
+    writeLocalCopy(own('form:1'), {
+      value: { a: 'mine', b: 'two' },
+      savedAt: 'v0',
+      at: NOW - 60_000,
+    })
     render(harness())
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(stored()).toBeNull()
@@ -539,7 +577,9 @@ describe('useDirtyGuard', () => {
       })
       expect(save).toHaveBeenCalledTimes(1)
       expect(reached).toHaveLength(0)
-      expect(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Saving…' })).toBeTruthy()
+      expect(
+        within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Saving…' }),
+      ).toBeTruthy()
 
       await act(async () => finish({ saved: { a: 'edited', b: 'two' } }))
       expect(reached).toHaveLength(1)
@@ -649,7 +689,11 @@ describe('useDirtyGuard', () => {
   })
 
   it('treats a different formKey as a different record, with its own baseline and copy', () => {
-    writeLocalCopy(own('form:2'), { value: { a: 'two-mine', b: 'two' }, savedAt: 'v1', at: NOW - 60_000 })
+    writeLocalCopy(own('form:2'), {
+      value: { a: 'two-mine', b: 'two' },
+      savedAt: 'v1',
+      at: NOW - 60_000,
+    })
     const { rerender } = render(harness({ formKey: 'form:1' }))
     expect(dirtyStatus()).toBe('')
 
@@ -657,5 +701,159 @@ describe('useDirtyGuard', () => {
     // The copy for the second record was made on its own baseline, not the first's.
     expect((screen.getByLabelText('a') as HTMLInputElement).value).toBe('two-mine')
     expect(dirtyStatus()).toBe('1 unsaved change')
+  })
+})
+
+/**
+ * How a save ends: a rejected one says so through `onError`, and a save that is
+ * already running is the save, so a second trigger (Save and leave pressed
+ * during it) never submits twice.
+ */
+describe('how a save ends', () => {
+  type SaveForm = { a: string }
+
+  function SaveHarness({
+    save,
+    onError,
+    pending,
+  }: {
+    save: (baseline: SaveForm, version: string | null) => Promise<SavedResult<SaveForm> | null>
+    onError?: (message: string) => void
+    pending?: boolean
+  }) {
+    const [value, setValue] = useState<SaveForm>({ a: 'one' })
+    const guard = useDirtyGuard<SaveForm>({
+      formKey: 'save-test',
+      value,
+      initial: { a: 'one' },
+      version: 'v1',
+      onReset: setValue,
+      save,
+      onError,
+    })
+    return React.createElement(
+      'div',
+      null,
+      React.createElement('input', {
+        'aria-label': 'a',
+        value: value.a,
+        onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValue({ a: e.target.value }),
+      }),
+      React.createElement('button', { onClick: () => void guard.submit(), type: 'button' }, 'Save'),
+      React.createElement('span', { 'data-testid': 'saving' }, String(guard.saving)),
+      React.createElement('a', { href: '/elsewhere' }, 'Elsewhere'),
+      React.createElement(LeaveDialog, { guard, pending }),
+    )
+  }
+
+  // A click on a link the guard lets through would otherwise try to navigate.
+  const stayPut = (e: Event) => e.preventDefault()
+  beforeEach(() => {
+    localStorage.clear()
+    document.addEventListener('click', stayPut)
+  })
+  afterEach(() => {
+    cleanup()
+    document.removeEventListener('click', stayPut)
+  })
+
+  const editA = () => fireEvent.change(screen.getByLabelText('a'), { target: { value: 'edited' } })
+
+  it('reports a save that throws, with the reason, and stays dirty', async () => {
+    const onError = vi.fn()
+    render(
+      React.createElement(SaveHarness, {
+        onError,
+        save: async () => {
+          throw new Error('Failed to fetch')
+        },
+      }),
+    )
+    editA()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][0]).toContain('Failed to fetch')
+    expect(screen.getByTestId('saving').textContent).toBe('false')
+  })
+
+  it('says something even when the thrown value carries no message', async () => {
+    const onError = vi.fn()
+    render(
+      React.createElement(SaveHarness, {
+        onError,
+        save: async () => {
+          throw undefined
+        },
+      }),
+    )
+    editA()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+    expect(onError.mock.calls[0][0]).toMatch(/connection/i)
+  })
+
+  it('does not submit again while a save is running, and Save and leave waits for it', async () => {
+    let finish: (value: SavedResult<SaveForm>) => void = () => {}
+    const save = vi.fn(
+      () => new Promise<SavedResult<SaveForm> | null>((resolve) => (finish = resolve)),
+    )
+    render(React.createElement(SaveHarness, { save }))
+    editA()
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+    // A second press while it runs joins it rather than starting another.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+    expect(save).toHaveBeenCalledTimes(1)
+
+    // Leaving mid-save: the dialog's buttons are all off, so it cannot submit twice.
+    fireEvent.click(screen.getByRole('link', { name: 'Elsewhere' }))
+    const dialog = await screen.findByRole('alertdialog')
+    for (const button of dialog.querySelectorAll('button')) {
+      expect((button as HTMLButtonElement).disabled).toBe(true)
+    }
+    expect(save).toHaveBeenCalledTimes(1)
+
+    await act(async () => finish({ saved: { a: 'edited' }, version: 'v2' }))
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands the save the version the form is based on', async () => {
+    const save = vi.fn(async (_baseline: SaveForm, _version: string | null) => ({
+      saved: { a: 'edited' },
+      version: 'v2',
+    }))
+    render(React.createElement(SaveHarness, { save }))
+    editA()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+    expect(save).toHaveBeenLastCalledWith({ a: 'one' }, 'v1')
+    editA()
+    fireEvent.change(screen.getByLabelText('a'), { target: { value: 'edited again' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+    // After a save the next one is based on what that save returned.
+    expect(save).toHaveBeenLastCalledWith({ a: 'edited' }, 'v2')
+  })
+
+  it("keeps the leave dialog's buttons off while the editor's own write runs", async () => {
+    const save = vi.fn(async () => ({ saved: { a: 'edited' }, version: 'v2' }))
+    // `pending` is a write the guard does not run itself, such as save-and-activate.
+    render(React.createElement(SaveHarness, { save, pending: true }))
+    editA()
+    fireEvent.click(screen.getByRole('link', { name: 'Elsewhere' }))
+    const dialog = await screen.findByRole('alertdialog')
+    for (const button of dialog.querySelectorAll('button')) {
+      expect((button as HTMLButtonElement).disabled).toBe(true)
+    }
+    expect(save).not.toHaveBeenCalled()
   })
 })

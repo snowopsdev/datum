@@ -9,7 +9,7 @@ import { ArchiveAction, OpenInAdmin } from '../ArchiveAction'
 import type { PanelProps } from '../types'
 
 /** The stored brief, in the shape the editor edits. Rows without a heading are dropped. */
-export function briefInitial(raw: BoardArticle['brief'], icpId: number | null) {
+function briefInitial(raw: BoardArticle['brief'], icpId: number | null) {
   const strings = (v: unknown): string[] =>
     Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0) : []
   return {

@@ -51,21 +51,35 @@ export function verifyWebhookSignature(
  * string, longest first so a partial match cannot leave the rest behind.
  */
 export function redactDeliveryError(message: string, url: string, secret: string): string {
-  const forms = new Set([url])
-  try {
-    const parsed = new URL(url)
-    forms.add(parsed.href)
-    if (parsed.search.length > 1) forms.add(parsed.search)
-  } catch {
-    // Unparseable is the case fetch quotes verbatim; the raw string covers it.
-    const query = url.indexOf('?')
-    if (query >= 0 && query < url.length - 1) forms.add(url.slice(query))
-  }
+  // An empty string would match between every character and shred the message.
+  const forms = new Set<string>(url ? [url] : [])
+  if (url)
+    try {
+      const parsed = new URL(url)
+      forms.add(parsed.href)
+      if (parsed.search.length > 1) forms.add(parsed.search)
+    } catch {
+      // Unparseable is the case fetch quotes verbatim; the raw string covers it.
+      const query = url.indexOf('?')
+      if (query >= 0 && query < url.length - 1) forms.add(url.slice(query))
+    }
   let redacted = message
   for (const form of [...forms].sort((a, b) => b.length - a.length)) {
     redacted = redacted.replaceAll(form, '[webhook url]')
   }
-  return redacted.replaceAll(secret, '[redacted]').slice(0, 300)
+  if (secret) redacted = redacted.replaceAll(secret, '[redacted]')
+  return redacted.slice(0, 300)
+}
+
+/**
+ * The error's message plus its cause's. Node's `fetch` reports every network
+ * failure as a bare "fetch failed" and puts what happened (`ECONNREFUSED`, a
+ * TLS failure, a DNS miss) on `cause`, which is the part an operator needs.
+ */
+function deliveryErrorMessage(error: Error): string {
+  const cause = error.cause
+  const detail = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : ''
+  return detail ? `${error.message}: ${detail}` : error.message
 }
 
 export const WebhookDeliverTask: TaskConfig<WebhookDeliverTask> = {
@@ -104,7 +118,13 @@ export const WebhookDeliverTask: TaskConfig<WebhookDeliverTask> = {
         },
         body: rawBody,
         signal: controller.signal,
+        // A redirect would resend the signed POST somewhere nobody configured
+        // (or quietly turn it into a GET); a 3xx is a failed delivery instead.
+        redirect: 'manual',
       })
+      // Nothing reads the receiver's reply; release the connection now rather
+      // than leaving the body for garbage collection.
+      await response.body?.cancel().catch(() => {})
       if (!response.ok) {
         throw new Error(`webhook endpoint answered ${response.status} for "${input.event}"`)
       }
@@ -118,7 +138,7 @@ export const WebhookDeliverTask: TaskConfig<WebhookDeliverTask> = {
         error instanceof Error && error.name === 'AbortError'
           ? `timed out after ${DELIVERY_TIMEOUT_MS}ms`
           : error instanceof Error
-            ? redactDeliveryError(error.message, settings.url, settings.secret)
+            ? redactDeliveryError(deliveryErrorMessage(error), settings.url, settings.secret)
             : 'delivery failed'
       throw new Error(`webhook delivery for "${input.event}" failed: ${reason}`)
     } finally {

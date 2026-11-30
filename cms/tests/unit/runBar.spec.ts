@@ -6,11 +6,16 @@ import type { RunStatusDTO } from '@/components/ops/boardTypes'
 
 const mocks = vi.hoisted(() => {
   const refresh = vi.fn()
-  return { poll: vi.fn<() => Promise<RunStatusDTO | null>>(), refresh, router: { refresh } }
+  return {
+    poll: vi.fn<() => Promise<RunStatusDTO | null>>(),
+    refresh,
+    router: { refresh },
+    pathname: '/admin/ops/content',
+  }
 })
 vi.mock('next/navigation', () => ({
   useRouter: () => mocks.router,
-  usePathname: () => '/admin/ops/content',
+  usePathname: () => mocks.pathname,
 }))
 vi.mock('next/link', () => ({
   default: ({ children }: { children: React.ReactNode }) =>
@@ -40,6 +45,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   mocks.poll.mockReset()
   mocks.refresh.mockReset()
+  mocks.pathname = '/admin/ops/content'
   window.localStorage.clear()
   Object.defineProperty(document, 'hidden', { configurable: true, value: false })
 })
@@ -114,6 +120,29 @@ it('refreshes once when a run completed before the first poll', async () => {
   expect(mocks.refresh).toHaveBeenCalledTimes(1)
   await act(() => vi.advanceTimersByTimeAsync(30000))
   expect(mocks.refresh).toHaveBeenCalledTimes(1)
+})
+
+it('does not refresh on mount for a run that finished well before the page rendered', async () => {
+  // The server-rendered page already shows it; refreshing would only re-render
+  // every admin page once on each cold load.
+  mocks.poll.mockResolvedValue({
+    ...run('succeeded'),
+    completedAtIso: new Date(Date.now() - 10 * 60_000).toISOString(),
+  })
+  render(React.createElement(GlobalRunBar))
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  await act(() => vi.advanceTimersByTimeAsync(30000))
+  expect(mocks.poll).toHaveBeenCalled()
+  expect(mocks.refresh).not.toHaveBeenCalled()
+})
+
+it('does not poll on the signed-out login route', async () => {
+  mocks.pathname = '/admin/login'
+  mocks.poll.mockResolvedValue(run('running'))
+  const { container } = render(React.createElement(GlobalRunBar))
+  await act(() => vi.advanceTimersByTimeAsync(30000))
+  expect(mocks.poll).not.toHaveBeenCalled()
+  expect(container.querySelector('.datum-runbar')).toBeNull()
 })
 
 describe('runs queued behind the one executing', () => {

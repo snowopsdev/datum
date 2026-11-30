@@ -15,6 +15,7 @@ export async function findActiveIcps(payload: Payload) {
     where: { status: { equals: 'active' } },
     sort: ['-primary', 'name'],
     pagination: false,
+    limit: 0,
     depth: 0,
     overrideAccess: true,
   })
@@ -28,7 +29,12 @@ export async function findActiveIcps(payload: Payload) {
  */
 export async function loadTenantContextCms(payload: Payload, mode: 'mock' | 'live') {
   const [profileDoc, icps, positioningDoc] = await Promise.all([
-    payload.findGlobal({ slug: 'workspace-profile', depth: 0, overrideAccess: true }),
+    payload.findGlobal({
+      slug: 'workspace-profile',
+      select: { sitePages: false },
+      depth: 0,
+      overrideAccess: true,
+    }),
     findActiveIcps(payload),
     payload.findGlobal({ slug: 'positioning', depth: 0, overrideAccess: true }),
   ])

@@ -36,9 +36,9 @@ describe('one cost aggregation', () => {
     const pipelineReport = readFileSync(path.join('..', 'pipeline', 'src', 'report.ts'), 'utf8')
     expect(pipelineReport).toContain('stageKpis(')
 
-    const boardActions = readFileSync('src/components/ops/boardActions.ts', 'utf8')
-    expect(boardActions).toContain('loadReportCosts(')
-    expect(boardActions).not.toContain('stageKpis(')
+    const latestRun = readFileSync('src/components/ops/latestRun.ts', 'utf8')
+    expect(latestRun).toContain('loadReportCosts(')
+    expect(latestRun).not.toContain('stageKpis(')
   })
 })
 

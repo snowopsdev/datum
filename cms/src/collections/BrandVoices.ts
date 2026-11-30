@@ -16,6 +16,7 @@ import {
   MAX_SAMPLES,
   TONE_DIALS,
 } from '../lib/brandVoice'
+import { draftOnlyDeleteHook } from '../lib/collectionHooks'
 import { auditGovernanceChange } from '../lib/governanceAudit'
 
 export type BrandVoiceStatus = 'draft' | 'active' | 'archived'
@@ -35,7 +36,7 @@ export const gateActivation: CollectionBeforeChangeHook = ({ data, originalDoc, 
   const merged = { ...(originalDoc ?? {}), ...data }
   const problems = brandVoiceActivationProblems(brandVoiceContentOf(merged))
   if (problems.length > 0) {
-    const verb = data.status === 'active' ? 'activate' : 'save active'
+    const verb = originalDoc?.status !== 'active' ? 'activate' : 'save active'
     throw new APIError(`Cannot ${verb} brand voice: ${problems.join('; ')}`, 400)
   }
   if (data.status === 'active' && originalDoc?.status !== 'active') {
@@ -51,15 +52,10 @@ export const gateActivation: CollectionBeforeChangeHook = ({ data, originalDoc, 
  * history. Enforced here so the rule holds from the stock admin document view
  * and the REST/local APIs, not just the ops view's delete action.
  */
-export const draftOnlyDelete: CollectionBeforeDeleteHook = async ({ id, req }) => {
-  const doc = await req.payload.findByID({ collection: 'brand-voices', id, depth: 0, req })
-  if (doc.status !== 'draft') {
-    throw new APIError(
-      `Only draft brand voices can be deleted; "${doc.name}" is ${doc.status}. Archive it instead.`,
-      400,
-    )
-  }
-}
+export const draftOnlyDelete: CollectionBeforeDeleteHook = draftOnlyDeleteHook(
+  'brand-voices',
+  'brand voices',
+)
 
 /**
  * Exactly one brand voice is active at a time. When a record becomes active,

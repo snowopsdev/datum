@@ -19,7 +19,7 @@ export type IcpSectionProps = {
  * is one entry in `ICP_STEPS` and one here.
  */
 
-export function WhoSection({ content, onChange, disabled }: IcpSectionProps) {
+function WhoSection({ content, onChange, disabled }: IcpSectionProps) {
   return (
     <>
       <Field
@@ -44,7 +44,7 @@ export function WhoSection({ content, onChange, disabled }: IcpSectionProps) {
   )
 }
 
-export function PainsSection({ content, onChange, disabled }: IcpSectionProps) {
+function PainsSection({ content, onChange, disabled }: IcpSectionProps) {
   return (
     <RowsEditor
       id="icp-pains"
@@ -106,7 +106,7 @@ export function PainsSection({ content, onChange, disabled }: IcpSectionProps) {
   )
 }
 
-export function MotivationSection({ content, onChange, disabled }: IcpSectionProps) {
+function MotivationSection({ content, onChange, disabled }: IcpSectionProps) {
   const patch = (motivation: Partial<IcpContent['motivation']>) =>
     onChange({ ...content, motivation: { ...content.motivation, ...motivation } })
   return (
@@ -145,7 +145,7 @@ export function MotivationSection({ content, onChange, disabled }: IcpSectionPro
   )
 }
 
-export function SolutionSection({ content, onChange, disabled }: IcpSectionProps) {
+function SolutionSection({ content, onChange, disabled }: IcpSectionProps) {
   const patch = (solution: Partial<IcpContent['solution']>) =>
     onChange({ ...content, solution: { ...content.solution, ...solution } })
   return (
@@ -179,7 +179,7 @@ export function SolutionSection({ content, onChange, disabled }: IcpSectionProps
   )
 }
 
-export function CompetitionSection({ content, onChange, disabled }: IcpSectionProps) {
+function CompetitionSection({ content, onChange, disabled }: IcpSectionProps) {
   return (
     <RowsEditor
       id="icp-competition"
@@ -236,7 +236,7 @@ export function CompetitionSection({ content, onChange, disabled }: IcpSectionPr
   )
 }
 
-export function WhyUsSection({ content, onChange, disabled }: IcpSectionProps) {
+function WhyUsSection({ content, onChange, disabled }: IcpSectionProps) {
   const patch = (whyUs: Partial<IcpContent['whyUs']>) =>
     onChange({ ...content, whyUs: { ...content.whyUs, ...whyUs } })
   return (
@@ -260,7 +260,7 @@ export function WhyUsSection({ content, onChange, disabled }: IcpSectionProps) {
   )
 }
 
-export function ChannelsSection({ content, onChange, disabled }: IcpSectionProps) {
+function ChannelsSection({ content, onChange, disabled }: IcpSectionProps) {
   return (
     <RowsEditor
       id="icp-channels"
@@ -300,7 +300,7 @@ export function ChannelsSection({ content, onChange, disabled }: IcpSectionProps
   )
 }
 
-export function BoundariesSection({ content, onChange, disabled }: IcpSectionProps) {
+function BoundariesSection({ content, onChange, disabled }: IcpSectionProps) {
   return (
     <>
       <TextRows

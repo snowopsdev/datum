@@ -57,6 +57,7 @@ export async function approveCandidateAction(input: {
 
     const { docs: ruleDocs } = await payload.find({
       collection: 'evidence-sources',
+      select: { domain: true, qualityClass: true, active: true },
       pagination: false,
       depth: 0,
       overrideAccess: false,

@@ -62,6 +62,9 @@ export const opportunityScore = (volume: number, difficulty: number): number =>
 
 const API_BASE = 'https://api.ahrefs.com/v3'
 
+/** How long one Ahrefs API call may take before it is abandoned. */
+const AHREFS_TIMEOUT_MS = 30_000
+
 interface MatchingTermRow {
   keyword: string | null
   volume: number | null
@@ -115,6 +118,8 @@ class RealAhrefsClient implements AhrefsClient {
         Authorization: `Bearer ${this.apiKey}`,
         Accept: 'application/json',
       },
+      // A stalled API call must not hold a run (and its lease) open indefinitely.
+      signal: AbortSignal.timeout(AHREFS_TIMEOUT_MS),
     })
     if (!response.ok) {
       const body = await response.text()
@@ -155,17 +160,18 @@ class RealAhrefsClient implements AhrefsClient {
         'A target domain is required to find content gaps. Set it on the Workspace global or in TARGET_DOMAIN.',
       )
     }
-    const targetKeywords = new Set(
-      (await this.organicKeywords(this.targetDomain))
-        .map((row) => row.keyword?.toLowerCase())
-        .filter((k): k is string => Boolean(k)),
-    )
-    const gaps = new Map<string, GapKeyword>()
-    const competitorRows = await Promise.all(
-      this.competitorDomains.map((competitor) =>
+    // No competitor, no gap: skip the target's own (billed) keyword pull.
+    if (this.competitorDomains.length === 0) return []
+    const [ownRows, ...competitorRows] = await Promise.all([
+      this.organicKeywords(this.targetDomain),
+      ...this.competitorDomains.map((competitor) =>
         this.organicKeywords(competitor, competitorFilter),
       ),
+    ])
+    const targetKeywords = new Set(
+      ownRows.map((row) => row.keyword?.toLowerCase()).filter((k): k is string => Boolean(k)),
     )
+    const gaps = new Map<string, GapKeyword>()
     // Merge in competitor order so tied rankings retain the first seen row.
     for (const rows of competitorRows) {
       for (const row of rows) {

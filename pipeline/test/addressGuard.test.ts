@@ -82,6 +82,9 @@ describe('isBlockedAddress (IPv6)', () => {
     '2002:a9fe:a9fe::1',
     '2002:c0a8:101::',
     '2001:0:4136:e378:8000:63bf:3fff:fdd2',
+    // A dotted-quad tail straight after the `::` compression marker.
+    '::127.0.0.1',
+    '::169.254.169.254',
   ]
   for (const ip of blocked) {
     it(`blocks ${ip}`, () => {
@@ -99,6 +102,9 @@ describe('isBlockedAddress (IPv6)', () => {
     'fbff::1',
     'fec0::1',
     '2a00:1450:4009:81f::200e',
+    // These parsed as garbage, and so were blocked, before `::` + IPv4 was handled.
+    '::8.8.8.8',
+    '2606:4700::8.8.8.8',
   ]
   for (const ip of allowed) {
     it(`allows ${ip}`, () => {

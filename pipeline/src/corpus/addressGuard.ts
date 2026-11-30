@@ -47,9 +47,8 @@ function parseIPv6(value: string): number[] | null {
     tail = [(octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]]
     text = text.slice(0, lastColon + 1)
     // `::ffff:1.2.3.4` now reads `::ffff:`; drop the trailing separator unless
-    // it is the compression marker itself.
-    if (text.endsWith('::')) text = text.slice(0, -1)
-    else if (text.endsWith(':')) text = text.slice(0, -1)
+    // it is the compression marker itself (`::1.2.3.4`, `2001:db8::1.2.3.4`).
+    if (!text.endsWith('::') && text.endsWith(':')) text = text.slice(0, -1)
   }
 
   const halves = text.split('::')

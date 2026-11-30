@@ -7,7 +7,7 @@ import type { WorkspaceReadiness } from '@/lib/workspaceReadiness'
 // `getPayload` is replaced, the workspace checklist is stubbed because it reads
 // eight collections and globals, and `createPipelineRun` — reached through
 // `queueRunForArticles`, whose own behaviour is covered in
-// `queueRunForArticles.int.spec.ts` — is stubbed because it opens a Postgres
+// `queueRunForArticles.spec.ts` — is stubbed because it opens a Postgres
 // transaction and takes an advisory lock. Its `ActivePipelineRunError` stays
 // real: `runSelectedArticlesAction` branches on `instanceof`.
 const authMock = vi.fn(async () => ({ user: { id: 7, email: 'reviewer@example.com' } }))
