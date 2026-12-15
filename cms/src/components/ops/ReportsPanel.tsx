@@ -2,9 +2,9 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useState } from 'react'
+import type { Dashboard } from '../../lib/reportQueries'
 
-import type { RunHealth, StageKpiRow } from '../../lib/opsKpis'
+import type { StageKpiRow } from '../../lib/opsKpis'
 import type { ArticleReportSummary } from '../../lib/articleReportSummary'
 import { ARTICLE_STATUSES, CHECK_LABEL, STATUS_META } from './articleStatus'
 import { costStageLabel as stageLabel } from './boardTypes'
@@ -14,21 +14,24 @@ import './ops.css'
 
 /** A status id, said the way `STATUS_META` describes it; falls back for anything unrecognised. */
 function statusLabel(status: string): string {
-  return (STATUS_META as Record<string, { label: string } | undefined>)[status]?.label ??
+  return (
+    (STATUS_META as Record<string, { label: string } | undefined>)[status]?.label ??
     status.replace(/_/g, ' ')
+  )
 }
 
 type Props = {
   summary: ArticleReportSummary
   costs: CostReport
   stages: StageKpiRow[]
-  runs: RunHealth
+  runs: Dashboard['runs']
+  health: Dashboard['health']
+  economics: Omit<Dashboard['ledger'], 'aggregate' | 'stages'>
+  paging: { failurePage: number; reviewPage: number; size: number }
 }
 
 /** Cents matter under a dollar; above it they are noise. */
 const money = (usd: number) => `$${usd.toFixed(usd < 1 ? 4 : 2)}`
-
-const DIGEST_PREVIEW = 8
 
 function BarList({ rows }: { rows: SpendRow[] }) {
   const max = Math.max(...rows.map((r) => r.usd), 0.01)
@@ -54,7 +57,7 @@ function BarList({ rows }: { rows: SpendRow[] }) {
   )
 }
 
-export function ReportsPanel({ summary, costs, stages, runs }: Props) {
+export function ReportsPanel({ summary, costs, stages, runs, health, economics, paging }: Props) {
   const router = useRouter()
   const {
     byStatus,
@@ -68,13 +71,37 @@ export function ReportsPanel({ summary, costs, stages, runs }: Props) {
     ig,
     igReviewQueue,
     igAwaitingScoreCount,
-    publishedCount,
-    publishedSpend,
-    waste,
+    failureCount,
+    reviewCount,
   } = summary
+  const { publishedCount } = economics
 
-  const [showAllFailures, setShowAllFailures] = useState(false)
-  const visibleFailures = showAllFailures ? failures : failures.slice(0, DIGEST_PREVIEW)
+  const pages = (group: 'failures' | 'reviews', total: number) => {
+    const current = group === 'failures' ? paging.failurePage : paging.reviewPage
+    const count = Math.max(1, Math.ceil(total / paging.size))
+    if (count === 1 && current === 1) return null
+    const href = (next: number) =>
+      `/admin/ops/reports?period=${costs.period}&failures=${group === 'failures' ? next : paging.failurePage}&reviews=${group === 'reviews' ? next : paging.reviewPage}#${group}`
+    return (
+      <nav className="datum-ops__actions" aria-label={group}>
+        {current > 1 && (
+          <Link href={href(Math.min(count, current - 1))} prefetch={false}>
+            Previous
+          </Link>
+        )}
+        <span>
+          Page {current} of {count}
+        </span>
+        {current < count && (
+          <Link href={href(current + 1)} prefetch={false}>
+            Next
+          </Link>
+        )}
+      </nav>
+    )
+  }
+  const when = (value: string | null) =>
+    value ? value.slice(0, 16).replace('T', ' ') + ' UTC' : 'None recorded'
 
   const setPeriod = (period: CostReport['period']) => {
     router.push(`/admin/ops/reports?period=${period}`)
@@ -90,7 +117,8 @@ export function ReportsPanel({ summary, costs, stages, runs }: Props) {
       </div>
       <p className="datum-ops__lede">
         Where pieces are stuck, and what the runs cost. Drafts that failed a check come first; each
-        card opens its review. Spend figures come from the cost log.
+        card opens its review. The cost period applies to provider spend and pipeline runs. Article
+        counts and publication costs cover all time. Simulated usage is excluded from spend.
       </p>
 
       <div className="datum-ops__period">
@@ -128,12 +156,18 @@ export function ReportsPanel({ summary, costs, stages, runs }: Props) {
           <div className="datum-ops__metric-label">Period spend</div>
           <div className="datum-ops__metric-value">${costs.totalUsd.toFixed(2)}</div>
           <div className="datum-ops__sub" style={{ margin: 0 }}>
-            {costs.rowCount} cost-log rows
+            {costs.rowCount - economics.mockCalls} provider calls
+            {economics.mockCalls > 0 && (
+              <div>
+                Simulated estimate {money(economics.simulatedUsd)} · {economics.mockCalls} mock
+                calls
+              </div>
+            )}
           </div>
         </div>
         <div className="datum-ops__metric">
           <div className="datum-ops__metric-label">Needs revision</div>
-          <div className="datum-ops__metric-value">{failures.length}</div>
+          <div className="datum-ops__metric-value">{failureCount}</div>
         </div>
         <div className="datum-ops__metric">
           <div className="datum-ops__metric-label">QA structural</div>
@@ -152,7 +186,7 @@ export function ReportsPanel({ summary, costs, stages, runs }: Props) {
         </div>
         <div className="datum-ops__metric">
           <div className="datum-ops__metric-label">Review queue</div>
-          <div className="datum-ops__metric-value">{igReviewQueue.length}</div>
+          <div className="datum-ops__metric-value">{reviewCount}</div>
           <div className="datum-ops__sub" style={{ margin: 0 }}>
             needs_review + blocked
           </div>
@@ -160,31 +194,42 @@ export function ReportsPanel({ summary, costs, stages, runs }: Props) {
         <div className="datum-ops__metric">
           <div className="datum-ops__metric-label">Cost / published</div>
           <div className="datum-ops__metric-value">
-            {publishedCount ? `$${(publishedSpend / publishedCount).toFixed(2)}` : 'n/a'}
+            {publishedCount ? `$${(economics.publishedSpend / publishedCount).toFixed(2)}` : 'n/a'}
+          </div>
+          <div className="datum-ops__sub">
+            {economics.simulatedPublished > 0 && (
+              <>Simulated total {money(economics.simulatedPublished)}</>
+            )}
           </div>
         </div>
         <div className="datum-ops__metric">
-          <div className="datum-ops__metric-label">Waste</div>
-          <div className="datum-ops__metric-value">${waste.toFixed(2)}</div>
+          <div className="datum-ops__metric-label">Other article spend</div>
+          <div className="datum-ops__metric-value">{money(economics.unpublishedSpend)}</div>
+          <div className="datum-ops__sub">
+            Unarchived {money(economics.unpublishedSpend - economics.archivedSpend)} · Archived{' '}
+            {money(economics.archivedSpend)}
+            {economics.simulatedUnpublished > 0 && (
+              <div>Simulated estimate {money(economics.simulatedUnpublished)}</div>
+            )}
+          </div>
         </div>
       </div>
 
       <div className="datum-ops__panel">
-        <h2>Drafts that failed a check ({failures.length})</h2>
+        <h2 id="failures">Drafts that failed a check ({failureCount})</h2>
         <div className="datum-ops__panel-body">
           {failures.length === 0 ? (
             <p className="datum-ops__sub" style={{ margin: 0 }}>
               Nothing is waiting for a fix.
             </p>
           ) : (
-            visibleFailures.map((a) => {
+            failures.map((a) => {
               const { fails, details } = a
               return (
                 <div className="datum-ops__fail-card" key={a.id}>
                   <h3>{a.title || a.keyword}</h3>
                   <p className="datum-ops__fail-meta">
                     {a.templateName ?? 'No template'} · {fails.join(' · ') || 'no check named'}
-                    {a.totalCostUsd != null ? ` · $${a.totalCostUsd.toFixed(2)}` : ''}
                   </p>
                   {details.length > 0 ? (
                     <ul>
@@ -215,20 +260,12 @@ export function ReportsPanel({ summary, costs, stages, runs }: Props) {
               )
             })
           )}
-          {failures.length > DIGEST_PREVIEW ? (
-            <button
-              className="datum-ops__link-btn"
-              onClick={() => setShowAllFailures((v) => !v)}
-              type="button"
-            >
-              {showAllFailures ? `Show first ${DIGEST_PREVIEW}` : `Show all ${failures.length}`}
-            </button>
-          ) : null}
+          {pages('failures', failureCount)}
         </div>
       </div>
 
       <div className="datum-ops__panel">
-        <h2>Information-gain decisions</h2>
+        <h2 id="reviews">Information-gain decisions</h2>
         <div className="datum-ops__panel-body">
           {ig.scored === 0 ? (
             <p className="datum-ops__sub" style={{ margin: 0 }}>
@@ -264,6 +301,7 @@ export function ReportsPanel({ summary, costs, stages, runs }: Props) {
               ))}
             </ul>
           ) : null}
+          {pages('reviews', reviewCount)}
         </div>
       </div>
 
@@ -320,6 +358,42 @@ export function ReportsPanel({ summary, costs, stages, runs }: Props) {
         </div>
       </div>
 
+      <div className="datum-ops__panel">
+        <h2>Queue activity</h2>
+        <div className="datum-ops__panel-body">
+          <p>
+            Current backlog and last recorded task outcomes. An idle queue does not confirm a
+            running worker.
+          </p>
+          {health.map((row) => (
+            <section key={row.queue}>
+              <h3>{row.queue}</h3>
+              <p>
+                {row.waiting} waiting · {row.running} processing · {row.failed} failed jobs
+              </p>
+              {row.oldest && <p role="status">Oldest waiting job · {when(row.oldest)}</p>}
+              <p>
+                Last success · {when(row.lastSuccess)}
+                <br />
+                Last failed attempt · {when(row.lastFailure)} {row.failedTask}
+              </p>
+              {row.tasks.length > 0 && (
+                <details>
+                  <summary>Task history</summary>
+                  <ul>
+                    {row.tasks.map((t) => (
+                      <li key={t.task}>
+                        {t.task} · Last success {when(t.lastSuccessAt ?? null)} · Last failure{' '}
+                        {when(t.lastFailureAt ?? null)}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </section>
+          ))}
+        </div>
+      </div>
       <div className="datum-ops__panel">
         <h2>Spend by model</h2>
         <div className="datum-ops__panel-body">

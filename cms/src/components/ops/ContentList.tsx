@@ -2,26 +2,25 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useEffect, useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 
-import type { ContentFilter, ContentPage } from './contentListData'
-import { isContentFilter } from './contentListData'
+import type { ContentPage, ContentRow } from './contentListData'
+import { CONTENT_FILTERS, type ContentFilter as Filter, isContentFilter } from './boardTypes'
 import { OWNER_LABEL, STAGE_LABEL, stageOf } from './articleStatus'
 import { removeTopicsAction, runSelectedArticlesAction } from './boardActions'
 import { announceRunQueued } from './runQueued'
-import type { RunStatusDTO } from './boardTypes'
 import { RunStatusPanel } from './RunStatusPanel'
 import { PipelineStepper } from './PipelineStepper'
 import { settle } from './settle'
 import './ops.css'
 
-type Filter = ContentFilter
-
 type Props = {
   content: ContentPage
-  latestRun: RunStatusDTO | null
   mode: 'mock' | 'live'
 }
+
+const canRun = (a: ContentRow) => a.stalled && !a.archived && a.templateName != null
+const canRemove = (a: ContentRow) => a.stalled && !a.archived && a.status === 'topic_selected'
 
 function ageLabel(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime()
@@ -39,16 +38,13 @@ const FILTER_LABEL: Record<Filter, string> = {
   archived: 'Archived',
 }
 
-/** Tab order. `archived` sits last: it is where things go, not where work is. */
-const FILTERS: Filter[] = ['you', 'working', 'done', 'all', 'archived']
-
 /**
  * The primary content screen: every piece, where it is, and who it is waiting
  * on. One row per piece, a stepper instead of ten status columns, and the
  * first tab is the work that needs a person — because that is what someone
  * opening this page is here to find.
  */
-export function ContentList({ content, latestRun, mode }: Props) {
+export function ContentList({ content, mode }: Props) {
   const router = useRouter()
   const { articles, counts, filter, q, page, totalDocs, totalPages } = content
   const [query, setQuery] = useState(q)
@@ -56,7 +52,7 @@ export function ContentList({ content, latestRun, mode }: Props) {
   const [picked, setPicked] = useState<Set<number>>(new Set())
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   /** Articles a live-mode run is waiting on a cost confirmation for. */
-  const [pendingRun, setPendingRun] = useState<number[] | null>(null)
+  const [pendingRun, setPendingRun] = useState<ContentRow[] | null>(null)
   const [pending, startTransition] = useTransition()
   const [navigating, startNavigation] = useTransition()
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -119,21 +115,24 @@ export function ContentList({ content, latestRun, mode }: Props) {
   const search = (value: string) => {
     setQuery(value)
     setPicked(new Set())
+    setPendingRun(null)
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => navigate(requestedFilter, value, 1), 300)
   }
-  const visible = articles
-
-  const removable = articles.filter(
-    (a) => !a.archived && a.status === 'topic_selected' && picked.has(a.id),
+  const selected = articles.filter((a) => picked.has(a.id) && (canRemove(a) || canRun(a)))
+  const removable = selected.filter(canRemove)
+  const runnable = selected.filter(canRun)
+  // A run finishing in another tab can refresh the rows while Confirm is open.
+  const confirming = pendingRun?.every((requested) =>
+    articles.some((a) => a.id === requested.id && a.updatedAt === requested.updatedAt && canRun(a)),
   )
-  // Only the stalled ones: an article an active run already carries would
-  // queue a second run over the top of the first.
-  const runnable = articles.filter((a) => a.stalled && picked.has(a.id))
+    ? pendingRun
+    : null
 
   const showError = (text: string) => setMessage({ ok: false, text })
 
   const remove = () => {
+    setPendingRun(null)
     setMessage(null)
     startTransition(() =>
       settle(async () => {
@@ -147,12 +146,15 @@ export function ContentList({ content, latestRun, mode }: Props) {
     )
   }
 
-  const run = (ids: number[], confirmLiveCost: boolean) => {
+  const run = (rows: ContentRow[], confirmLiveCost: boolean) => {
     setMessage(null)
     setPendingRun(null)
     startTransition(() =>
       settle(async () => {
-        const result = await runSelectedArticlesAction({ articleIds: ids, confirmLiveCost })
+        const result = await runSelectedArticlesAction({
+          articleIds: rows.map((a) => a.id),
+          confirmLiveCost,
+        })
         setMessage({ ok: result.ok, text: result.ok ? result.message : result.error })
         if (result.ok) {
           announceRunQueued({ runId: result.runId })
@@ -168,11 +170,11 @@ export function ContentList({ content, latestRun, mode }: Props) {
    * one click: `runSelectedArticlesAction` refuses without the confirmation
    * anyway, and asking here means the refusal is never what an operator sees.
    */
-  const requestRun = (ids: number[]) => {
-    if (ids.length === 0) return
+  const requestRun = (rows: ContentRow[]) => {
+    if (rows.length === 0) return
     setMessage(null)
-    if (mode === 'live') setPendingRun(ids)
-    else run(ids, false)
+    if (mode === 'live') setPendingRun(rows)
+    else run(rows, false)
   }
 
   return (
@@ -189,11 +191,11 @@ export function ContentList({ content, latestRun, mode }: Props) {
         own.
       </p>
 
-      <RunStatusPanel initial={latestRun} />
+      <RunStatusPanel initial={content.latestRun} />
 
       <div className="datum-content__toolbar">
         <div className="datum-ops__tabs datum-ops__tabs--pills" role="tablist">
-          {FILTERS.map((f) => (
+          {CONTENT_FILTERS.map((f) => (
             <button
               aria-selected={requestedFilter === f}
               className={requestedFilter === f ? 'is-active' : undefined}
@@ -219,23 +221,22 @@ export function ContentList({ content, latestRun, mode }: Props) {
       <p role="status" aria-live="polite">
         {navigating
           ? 'Loading content…'
-          : `${totalDocs} matching pieces · Page ${page} of ${totalPages}`}
+          : `${totalDocs} matching piece${totalDocs === 1 ? '' : 's'} · Page ${page} of ${totalPages}`}
       </p>
-      {picked.size > 0 ? (
+      {selected.length > 0 ? (
         <div className="datum-content__bulk">
           <span>
-            {removable.length > 0
-              ? `${removable.length} topic${removable.length === 1 ? '' : 's'} selected`
-              : `${picked.size} piece${picked.size === 1 ? '' : 's'} selected`}
+            {selected.length} {selected.length === removable.length ? 'topic' : 'piece'}
+            {selected.length === 1 ? '' : 's'} selected
           </span>
           {runnable.length > 0 ? (
             <button
               className="datum-ops__btn datum-ops__btn--primary"
               disabled={pending || navigating}
-              onClick={() => requestRun(runnable.map((a) => a.id))}
+              onClick={() => requestRun(runnable)}
               type="button"
             >
-              Run selected
+              Run selected ({runnable.length})
             </button>
           ) : null}
           {/* The hint explains the button beside it, so it goes when the
@@ -249,7 +250,7 @@ export function ContentList({ content, latestRun, mode }: Props) {
                 onClick={remove}
                 type="button"
               >
-                Remove from content
+                Remove from content ({removable.length})
               </button>
               <span className="datum-ops__hint">
                 Only topics research has not started can be removed.
@@ -258,13 +259,18 @@ export function ContentList({ content, latestRun, mode }: Props) {
           ) : null}
         </div>
       ) : null}
-      {pendingRun ? (
+      {confirming ? (
         <div className="datum-content__bulk">
-          <span>This calls paid providers. Continue?</span>
+          <span role="status">
+            {confirming.length === 1
+              ? `Run “${confirming[0].title || confirming[0].keyword}”`
+              : `Run ${confirming.length} pieces`}{' '}
+            with paid providers?
+          </span>
           <button
             className="datum-ops__btn datum-ops__btn--primary"
             disabled={pending}
-            onClick={() => run(pendingRun, true)}
+            onClick={() => run(confirming, true)}
             type="button"
           >
             Confirm
@@ -285,9 +291,25 @@ export function ContentList({ content, latestRun, mode }: Props) {
         </p>
       ) : null}
 
-      {visible.length === 0 ? (
+      {articles.length === 0 ? (
         <div className="datum-content__empty">
-          {counts.all === 0 ? (
+          {q ? (
+            <p>
+              No pieces match “{q}” in {FILTER_LABEL[filter]}.{' '}
+              <button
+                className="datum-ops__link-btn"
+                type="button"
+                onClick={() => {
+                  setQuery('')
+                  navigate(filter, '', 1)
+                }}
+              >
+                Clear search
+              </button>
+            </p>
+          ) : filter === 'archived' ? (
+            <p>Nothing is archived.</p>
+          ) : counts.all === 0 ? (
             <>
               <h2>Nothing here yet</h2>
               <p>
@@ -295,8 +317,6 @@ export function ContentList({ content, latestRun, mode }: Props) {
                 pick a topic, and Datum researches it while you wait.
               </p>
             </>
-          ) : q ? (
-            <p>No pieces match “{q}”.</p>
           ) : filter === 'you' ? (
             <>
               <h2>Nothing needs you right now</h2>
@@ -306,15 +326,13 @@ export function ContentList({ content, latestRun, mode }: Props) {
                   : 'Everything is either done or waiting to be started.'}
               </p>
             </>
-          ) : filter === 'archived' ? (
-            <p>Nothing is archived.</p>
           ) : (
             <p>No pieces match.</p>
           )}
         </div>
       ) : (
         <ul className="datum-content__list">
-          {visible.map((a) => {
+          {articles.map((a) => {
             const info = stageOf(a.status)
             const href = `/admin/ops/articles/${a.id}`
             // A stalled piece is waiting on a person to press Run, so it wears
@@ -325,20 +343,21 @@ export function ContentList({ content, latestRun, mode }: Props) {
                 className={`datum-content__row datum-content__row--${a.stalled ? 'you' : info.owner}`}
                 key={a.id}
               >
-                {!a.archived && (a.status === 'topic_selected' || a.stalled) ? (
+                {canRemove(a) || canRun(a) ? (
                   <input
                     aria-label={`Select ${a.title || a.keyword}`}
                     checked={picked.has(a.id)}
                     className="datum-content__pick"
                     disabled={pending || navigating}
-                    onChange={() =>
+                    onChange={() => {
+                      setPendingRun(null)
                       setPicked((prev) => {
                         const next = new Set(prev)
                         if (next.has(a.id)) next.delete(a.id)
                         else next.add(a.id)
                         return next
                       })
-                    }
+                    }}
                     type="checkbox"
                   />
                 ) : (
@@ -350,8 +369,12 @@ export function ContentList({ content, latestRun, mode }: Props) {
                   </Link>
                   <p className="datum-content__meta">
                     {a.templateName ?? 'No template'}
-                    {a.templateName ? '' : ' · assign one to continue'} · {ageLabel(a.updatedAt)}
-                    {a.totalCostUsd != null ? ` · $${a.totalCostUsd.toFixed(2)}` : ''}
+                    {!a.templateName && a.stalled ? ' · assign one to continue' : ''} ·{' '}
+                    {ageLabel(a.updatedAt)}
+                    {a.pipelineMode === 'mock' ? ' · Sample' : ''}
+                    {a.totalCostUsd != null
+                      ? ` · $${a.totalCostUsd.toFixed(2)}${a.pipelineMode === 'mock' ? ' simulated' : ''}`
+                      : ''}
                   </p>
                 </div>
                 <div className="datum-content__stage">
@@ -368,20 +391,20 @@ export function ContentList({ content, latestRun, mode }: Props) {
                       : OWNER_LABEL[info.owner]}
                 </span>
                 <div className="datum-content__action">
-                  {a.archived ? (
-                    <Link className="datum-ops__link-btn" href={href} prefetch={false}>
-                      Open
-                    </Link>
-                  ) : a.stalled ? (
+                  {canRun(a) ? (
                     <button
                       className="datum-ops__btn datum-ops__btn--primary"
                       disabled={pending || navigating}
-                      onClick={() => requestRun([a.id])}
+                      onClick={() => requestRun([a])}
                       type="button"
                     >
                       Run
                     </button>
-                  ) : info.action ? (
+                  ) : canRemove(a) ? (
+                    <Link className="datum-ops__btn" href={href} prefetch={false}>
+                      Assign template
+                    </Link>
+                  ) : !a.archived && info.action ? (
                     <Link
                       className={`datum-ops__btn${info.owner === 'you' ? ' datum-ops__btn--primary' : ''}`}
                       href={href}

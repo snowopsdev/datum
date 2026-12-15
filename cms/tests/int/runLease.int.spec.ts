@@ -11,6 +11,8 @@ vi.mock('../../../pipeline/src/runContext', () => ({
     brandVoice: { name: 'Test voice' },
   }),
   buildStageContext: vi.fn().mockReturnValue({}),
+  verifyRunModels:vi.fn(),
+  prepareExecution:vi.fn().mockResolvedValue({mode:'mock'}),
 }))
 vi.mock('../../../pipeline/src/stages', () => ({ runPipeline: vi.fn() }))
 

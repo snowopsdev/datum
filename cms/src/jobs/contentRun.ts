@@ -1,7 +1,13 @@
+import { trackTask } from '../lib/queueActivity'
 import type { Payload, TaskConfig } from 'payload'
 
 import { fetchTopics } from '../../../pipeline/src/fetchTopics'
-import { buildStageContext, loadStageInputs } from '../../../pipeline/src/runContext'
+import {
+  buildStageContext,
+  loadStageInputs,
+  prepareExecution,
+  verifyRunModels,
+} from '../../../pipeline/src/runContext'
 import { runPipeline } from '../../../pipeline/src/stages'
 import {
   RUN_HEARTBEAT_INTERVAL_MS,
@@ -73,13 +79,22 @@ export async function executeContentRun(
       signal: heartbeat.signal,
     }
 
+    const attached = (run.articles ?? []).map((entry) =>
+      typeof entry === 'object' ? entry.id : entry,
+    )
+    verifyRunModels(run.configSnapshot, stageContext)
+    const executionSnapshot = await prepareExecution(
+      stageContext,
+      attached,
+      run.source === 'selected' ? null : templateId,
+    )
+    await writeRunning({ executionSnapshot })
+
     if (run.source === 'selected') {
       // The articles were chosen by a person and attached when the run was
       // created, so there is nothing to discover. This is the only source that
       // advances work already on the board rather than buying new topics.
-      articleIds = (run.articles ?? []).map((entry) =>
-        typeof entry === 'object' ? entry.id : entry,
-      )
+      articleIds = attached
       if (articleIds.length === 0) {
         throw new Error('This run has no articles attached.')
       }
@@ -134,6 +149,7 @@ export async function executeContentRun(
 
 export const ContentRunTask: TaskConfig<ContentRunTask> = {
   slug: 'content-run',
+  ...trackTask('content', 'content-run'),
   label: 'Content pipeline run',
   concurrency: () => 'content-pipeline',
   retries: 0,

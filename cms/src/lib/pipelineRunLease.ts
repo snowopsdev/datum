@@ -1,5 +1,6 @@
 import { sql } from '@payloadcms/db-postgres'
-import { createLocalReq, type Payload, type PayloadRequest } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
+import { withPayloadTransaction, type SqlExecutor } from './payloadTransaction'
 
 import type { RunPipelineResult } from '../../../pipeline/src/stages'
 import type { PipelineRun } from '../payload-types'
@@ -67,10 +68,6 @@ export function settledRunData(result: RunPipelineResult) {
   }
 }
 
-type SqlExecutor = {
-  execute: (query: unknown) => Promise<{ rows: Array<Record<string, unknown>> }>
-}
-
 interface LockedRunRow {
   runId: string | null
   status: RunStatus | null
@@ -93,14 +90,8 @@ async function withRunRowLock<T>(
   id: number,
   fn: (row: LockedRunRow, req: PayloadRequest) => Promise<T>,
 ): Promise<T> {
-  const transactionID = await payload.db.beginTransaction({ isolationLevel: 'read committed' })
-  if (transactionID == null) throw new Error('The database could not start a run transaction.')
-  try {
-    const session = (
-      payload.db as typeof payload.db & { sessions: Record<string, { db: SqlExecutor }> }
-    ).sessions[String(transactionID)]?.db
-    if (!session) throw new Error('The run transaction session is unavailable.')
-    const { rows } = await session.execute(
+  return withPayloadTransaction(payload, null, async ({ db, req }) => {
+    const { rows } = await db.execute(
       sql`SELECT run_id, status, heartbeat_at, started_at, created_at FROM pipeline_runs WHERE id = ${id} FOR UPDATE`,
     )
     const raw = rows[0]
@@ -111,14 +102,8 @@ async function withRunRowLock<T>(
       startedAt: asDate(raw?.started_at),
       createdAt: asDate(raw?.created_at),
     }
-    const req = await createLocalReq({ req: { transactionID } }, payload)
-    const value = await fn(row, req)
-    await payload.db.commitTransaction(transactionID)
-    return value
-  } catch (error) {
-    await payload.db.rollbackTransaction(transactionID)
-    throw error
-  }
+    return fn(row, req)
+  })
 }
 
 /**

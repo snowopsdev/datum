@@ -1,3 +1,4 @@
+import { trackTask } from '../lib/queueActivity'
 import type { TaskConfig } from 'payload'
 
 import { recoverStaleRuns } from '../lib/pipelineRunLease'
@@ -19,6 +20,7 @@ type RecoverStaleRunsTask = {
  */
 export const RecoverStaleRunsTask: TaskConfig<RecoverStaleRunsTask> = {
   slug: 'recover-stale-runs',
+  ...trackTask('scheduled', 'recover-stale-runs'),
   label: 'Recover stale pipeline runs',
   retries: 0,
   schedule: [{ cron: '0 */5 * * * *', queue: 'scheduled' }],

@@ -13,6 +13,7 @@ import { DEFAULT_POLICY, type DraftClaim } from '../src/informationGain/lib'
 import { runJudge, runVerifier } from '../src/informationGain/passes'
 import type { JudgeDerived } from '../src/informationGain/scorecard'
 import type { LlmClient } from '../src/llm'
+import { markdownToLexical } from '../src/richtext'
 import { loadStyleGuide } from '../src/styleGuide'
 import { emptyTenantContext } from '../src/tenant'
 
@@ -28,6 +29,7 @@ const article = {
   id: 1,
   keyword: 'stream games',
   title: 'Stream games',
+  body: markdownToLexical('A readable draft for all three QA reviewers.'),
   status: 'drafted',
   template: { id: 1, name: 'How-To' } as Template,
 } as Article

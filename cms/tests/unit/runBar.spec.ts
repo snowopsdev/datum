@@ -2,7 +2,7 @@
 import React from 'react'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RunStatusDTO } from '@/components/ops/boardTypes'
+import { runOutcome, runProgress, type RunStatusDTO } from '@/components/ops/boardTypes'
 
 const mocks = vi.hoisted(() => {
   const refresh = vi.fn()
@@ -28,7 +28,6 @@ const run = (status: RunStatusDTO['status']): RunStatusDTO => ({
   runId: 'test-run',
   status,
   mode: 'mock',
-  source: 'selected',
   createdAtIso: new Date().toISOString(),
   startedLabel: 'now',
   startedAtIso: new Date().toISOString(),
@@ -342,4 +341,16 @@ it('draws progress with a scaleX transform, keeping the progressbar semantics', 
   const fill = container.querySelector<HTMLElement>('.datum-runbar__fill')!
   expect(fill.style.width).toBe('')
   expect(fill.style.transform).toBe(`scaleX(${now / 100})`)
+})
+
+it('treats a brief as finished for its research run while other drafts advance', () => {
+  const brief = { id: 1, keyword: 'espresso', status: 'brief_review' }
+  const draft = { id: 2, keyword: 'coffee', status: 'drafted' }
+  expect(runProgress([brief, draft])).toEqual({
+    current: draft,
+    label: 'Running QA checks',
+    fraction: 0.75,
+  })
+  expect(runProgress([brief])).toMatchObject({ fraction: 1, label: 'Finishing up' })
+  expect(runOutcome({ brief_review: 1, verified: 2 })).toBe('1 brief ready to review · 2 verified')
 })

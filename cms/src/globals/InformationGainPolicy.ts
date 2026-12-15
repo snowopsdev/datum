@@ -58,7 +58,7 @@ const policyField = (f: PolicyFieldDef): Field => {
         { label: 'Enabled', value: 'enabled' },
         { label: 'Disabled', value: 'disabled' },
       ],
-      admin: { ...admin, isClearable: true },
+      admin: { ...admin, isClearable: true,components:{Field:'/components/ops/SettingsSelect#SettingsSelect'} },
     }
   }
   return {

@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { CONTENT_STAGES, stageOf } from './articleStatus'
 import { latestRunAction } from './boardActions'
@@ -12,7 +12,7 @@ import {
   callLabel,
   otherActiveRuns,
   runProgress,
-  STAGE_PROGRESS,
+  runOutcome,
   type RunStatusDTO,
 } from './boardTypes'
 import './ops.css'
@@ -82,18 +82,6 @@ const elapsed = (fromIso: string | null, now: number): string => {
   const mins = Math.floor(total / 60)
   return mins > 0 ? `${mins}m ${total % 60}s` : `${total}s`
 }
-
-type RunArticle = RunStatusDTO['articles'][number]
-
-/** The article furthest back: stages run in order, so it is the current work. */
-const laggard = (articles: RunArticle[]): RunArticle | undefined =>
-  articles.reduce<RunArticle | undefined>(
-    (min, a) =>
-      !min || (STAGE_PROGRESS[a.status]?.step ?? 99) < (STAGE_PROGRESS[min.status]?.step ?? 99)
-        ? a
-        : min,
-    undefined,
-  )
 
 /**
  * Publishes the bar's rendered height as `--datum-runbar-h`, so the bottom
@@ -267,11 +255,7 @@ export function GlobalRunBar() {
       ? `${r.failures[0].keyword} failed at ${r.failures[0].stage}${r.failures.length > 1 ? ` (+${r.failures.length - 1} more)` : ''}`
       : (r.errorSummary ?? 'The run did not complete')
 
-  // The article whose status is furthest back is the one the pipeline is on.
-  const current = shown ? laggard(shown.articles) : undefined
-  const stageLabel = current
-    ? (STAGE_PROGRESS[current.status]?.label ?? 'Finishing up')
-    : 'Starting'
+  const { current, label: stageLabel, fraction } = runProgress(shown?.articles ?? [])
 
   // The live regions stay mounted whether or not the bar is: a region that
   // appears together with its text is often not announced at all. They carry
@@ -315,14 +299,10 @@ export function GlobalRunBar() {
   }
   const run = shown
 
-  const progress = active ? runProgress(run.articles) : 1
+  const progress = active ? fraction : 1
   const onBoard = pathname === '/admin/ops/content'
-  const moved = Object.entries(run.finalStatuses)
-  const total = moved.reduce((sum, [, n]) => sum + n, 0)
 
   const activity = run.activity
-  // The stepper's numbering (`CONTENT_STAGES`), not the four pipeline stages
-  // `STAGE_PROGRESS` counts — the bar's step has to match the piece's stepper.
   const stageStep = current ? stageOf(current.status).step : 1
 
   // What the model is doing *right now*, which article status cannot say: a
@@ -346,7 +326,7 @@ export function GlobalRunBar() {
         activity && activity.totalCalls > 0
           ? `${activity.totalCalls} model call${activity.totalCalls === 1 ? '' : 's'} · $${activity.totalCostUsd.toFixed(2)}`
           : null,
-        `${elapsed(run.startedAtIso, now)} elapsed`,
+        run.startedAtIso ? `${elapsed(run.startedAtIso, now)} elapsed` : null,
         run.mode === 'live' ? 'live providers' : 'mock mode',
       ]
         .filter(Boolean)
@@ -376,8 +356,8 @@ export function GlobalRunBar() {
             </ul>
             <p>
               {run.articles.length > 1 ? `${run.articles.length} articles in this run. ` : ''}
-              Each article goes through research, writing, QA and information-gain scoring. Counts
-              are model calls billed to this run so far.
+              Research stops for brief approval. Writing, checks and scoring follow approval. Counts
+              show model calls billed to this run so far.
             </p>
           </div>
         ) : null}
@@ -392,7 +372,9 @@ export function GlobalRunBar() {
               {active
                 ? run.status === 'queued'
                   ? 'Queued — waiting to start'
-                  : `Step ${stageStep} of ${CONTENT_STAGES.length} · ${stageLabel}${current ? ` · ${current.keyword}` : ''}`
+                  : current
+                    ? `Step ${stageStep} of ${CONTENT_STAGES.length} · ${stageLabel} · ${current.keyword}`
+                    : stageLabel
                 : run.status === 'failed'
                   ? 'Run failed'
                   : 'Run finished'}
@@ -402,9 +384,7 @@ export function GlobalRunBar() {
                 ? verbose
                 : run.status === 'failed'
                   ? failureText(run)
-                  : total > 0
-                    ? `Moved ${total} article${total === 1 ? '' : 's'} to ${moved.map(([s, n]) => `${n} ${s.replace(/_/g, ' ')}`).join(', ')}`
-                    : 'Nothing moved'}
+                  : runOutcome(run.finalStatuses)}
             </span>
           </div>
 
@@ -435,7 +415,7 @@ export function GlobalRunBar() {
                 {expanded ? 'Hide detail' : 'Detail'}
               </button>
             ) : null}
-            {failed && run.failures[0] ? (
+            {failed && run.failures[0]?.articleId > 0 ? (
               <Link
                 className="datum-runbar__link"
                 href={`/admin/ops/articles/${run.failures[0].articleId}`}

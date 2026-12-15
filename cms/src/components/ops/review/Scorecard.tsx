@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useRef } from 'react'
+import { useRef } from 'react'
 
 import { FACET_GAIN_THRESHOLD } from '../../../lib/informationGain/scoring'
 import type { InformationGainRunView, ScorecardClaim } from '../articleStatus'

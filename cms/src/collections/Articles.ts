@@ -1,5 +1,6 @@
 import type { CollectionConfig } from 'payload'
 
+import { enforceArticleOrigin } from '../lib/articleOrigin'
 import { trackArticleContentUpdate } from '../lib/articleContentUpdate'
 import { auditArticleChange } from '../lib/articleAudit'
 import { emitArticleStatusEvent } from '../lib/articleEvents'
@@ -50,6 +51,7 @@ export const Articles: CollectionConfig = {
       gateReviewOverride,
       gateVerifiedStatus,
       gatePublicationPath,
+      enforceArticleOrigin,
       stampPublication,
       trackArticleContentUpdate,
     ],
@@ -67,6 +69,14 @@ export const Articles: CollectionConfig = {
     useAsTitle: 'title',
   },
   fields: [
+    { name: 'keywordKey', type: 'text', unique: true, admin: { hidden: true } },
+    {
+      name: 'pipelineMode',
+      type: 'select',
+      options: ['mock', 'live'],
+      admin: { readOnly: true, position: 'sidebar' },
+    },
+
     {
       // Taking a topic off the board without destroying it. A hard delete is
       // impossible by design — `article-audit` rows are append-only and their
@@ -383,7 +393,9 @@ export const Articles: CollectionConfig = {
               type: 'number',
               min: 1,
               max: 5,
-              admin: { description: 'Brand voice fit 1–5 from the qualitative review. Informational only.' },
+              admin: {
+                description: 'Brand voice fit 1–5 from the qualitative review. Informational only.',
+              },
             },
             {
               name: 'voiceNotes',
@@ -511,7 +523,8 @@ export const Articles: CollectionConfig = {
       name: 'reviewJustification',
       type: 'textarea',
       admin: {
-        description: 'Required to move a needs_review or blocked article to verified. Recorded in the audit trail.',
+        description:
+          'Required to move a needs_review or blocked article to verified. Recorded in the audit trail.',
       },
     },
     {

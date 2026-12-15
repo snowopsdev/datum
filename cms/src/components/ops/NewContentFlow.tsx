@@ -9,6 +9,7 @@ import type { GovernanceBlocker } from '../../lib/workspaceReadiness'
 import { ContentRunForm } from './ContentRunForm'
 import { TopicDiscovery } from './TopicDiscovery'
 import { announceRunQueued } from './runQueued'
+import type { TopicSelection } from './topicDiscoveryTypes'
 import { createTopicsAction } from './topicDiscoveryActions'
 import { settle } from './settle'
 import './ops.css'
@@ -93,50 +94,71 @@ function SetupNotice({ blockers }: { blockers: SetupBlocker[] }) {
  */
 export function NewContentFlow({ templates, mode, pipelineReady, runActive, blockers }: Props) {
   const router = useRouter()
-  const [templateId, setTemplateId] = useState<number | null>(templates.length === 1 ? templates[0].id : null)
+  const [templateId, setTemplateId] = useState<number | null>(
+    templates.length === 1 ? templates[0].id : null,
+  )
   const [path, setPath] = useState<'suggest' | 'keyword'>('suggest')
   const [keyword, setKeyword] = useState('')
   const [error, setError] = useState<string | null>(null)
-  /** Live mode only: creating starts research, and research calls paid APIs. */
+  const [existingId, setExistingId] = useState<number | null>(null)
+  const [savedId, setSavedId] = useState<number | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [pending, startTransition] = useTransition()
 
   const chosen = templates.find((t) => t.id === templateId) ?? null
 
+  const resetRequest = () => {
+    setConfirming(false)
+    setError(null)
+    setSavedId(null)
+    setExistingId(null)
+  }
+  const chooseTemplate = (id: number) => {
+    resetRequest()
+    setTemplateId(id)
+  }
+
   const chooseWithKeyboard = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     let next: number
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % templates.length
-    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + templates.length) % templates.length
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown')
+      next = (index + 1) % templates.length
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp')
+      next = (index - 1 + templates.length) % templates.length
     else if (event.key === 'Home') next = 0
     else if (event.key === 'End') next = templates.length - 1
     else return
     event.preventDefault()
-    setTemplateId(templates[next].id)
-    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus()
+    chooseTemplate(templates[next].id)
+    event.currentTarget.parentElement
+      ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+      [next]?.focus()
   }
 
-  const create = (confirmLiveCost: boolean) => {
-    if (!chosen || !pipelineReady) return
-    setError(null)
-    setConfirming(false)
+  // Both entry paths create exactly one piece. Keep confirmation, navigation
+  // and recovery identical whether its keywords came from search or typing.
+  const create = (selection: TopicSelection, confirmed = false) => {
+    if (pending || !chosen || !pipelineReady || !selection.keywords.length || savedId) return
+    if (mode === 'live' && !confirmed) {
+      setConfirming(true)
+      return
+    }
+    resetRequest()
     startTransition(() =>
       settle(async () => {
         const result = await createTopicsAction({
-          keywords: [keyword],
+          ...selection,
           templateId: chosen.id,
-          confirmLiveCost,
+          confirmLiveCost: confirmed,
         })
         if (!result.ok) {
+          setExistingId(result.existingId ?? null)
           setError(result.error)
           return
         }
         if (!result.researchQueued) {
-          // The piece exists; nothing is going to move it. Name what is in the
-          // way rather than opening a page that looks idle for no stated reason.
+          setSavedId(result.articleId)
           setError(
-            `Created "${result.primary}", but research did not start. ${
-              result.researchBlockedReason ?? 'The workspace is not ready to run.'
-            }`,
+            `Saved “${result.primary}”. Research did not start. ${result.researchBlockedReason ?? ''}`,
           )
           return
         }
@@ -146,18 +168,42 @@ export function NewContentFlow({ templates, mode, pipelineReady, runActive, bloc
     )
   }
 
-  /**
-   * Creating starts research, which in live mode is a paid call — so the same
-   * one-line confirm the run panel uses stands in front of it. The server
-   * refuses an unconfirmed live create either way.
-   */
-  const createFromKeyword = (event: React.FormEvent) => {
-    event.preventDefault()
-    if (mode === 'live') {
-      setConfirming(true)
-      return
-    }
-    create(false)
+  const keywordSelection = { keywords: keyword.trim() ? [keyword.trim()] : [] }
+  const renderCreate = (selection: TopicSelection) => {
+    const count = selection.keywords.length
+    const disabled = pending || !pipelineReady || count === 0 || savedId !== null
+    const name = chosen?.name ?? 'piece'
+    return confirming ? (
+      <>
+        <span className="datum-ops__warn" role="status">
+          Research for “{selection.keywords[0]}” uses paid providers. Continue?
+        </span>
+        <button
+          className="datum-ops__btn datum-ops__btn--primary"
+          disabled={disabled}
+          onClick={() => create(selection, true)}
+          type="button"
+        >
+          Confirm
+        </button>
+        <button className="datum-ops__btn" onClick={resetRequest} type="button">
+          Cancel
+        </button>
+      </>
+    ) : (
+      <button
+        className="datum-ops__btn datum-ops__btn--primary"
+        disabled={disabled}
+        onClick={path === 'suggest' ? () => create(selection) : undefined}
+        type={path === 'keyword' ? 'submit' : 'button'}
+      >
+        {pending
+          ? 'Creating…'
+          : count > 1
+            ? `Create 1 ${name} covering ${count} searches`
+            : `Create ${name}`}
+      </button>
+    )
   }
 
   return (
@@ -169,15 +215,18 @@ export function NewContentFlow({ templates, mode, pipelineReady, runActive, bloc
         </Link>
       </div>
       <p className="datum-ops__lede">
-        Pick the kind of piece, say what it is about, and Datum researches it while you wait
-        {mode === 'live' ? ' — that research alone calls paid services' : ''}. You approve a brief
-        before a word of the piece itself is written.
+        Choose a template and a topic. Datum researches it, then waits for you to approve the brief
+        before writing.
+        {mode === 'live' ? ' Research uses paid services.' : ''}
       </p>
 
       {pipelineReady ? null : <SetupNotice blockers={blockers} />}
 
       <section className="datum-ops__panel">
-        <h2>I want to make a…</h2>
+        <div className="datum-new__heading">
+          <h2>Choose a template</h2>
+          {templates.length > 0 ? <Link href="/admin/ops/templates">+ New template</Link> : null}
+        </div>
         <div className="datum-ops__panel-body">
           {templates.length === 0 ? (
             <p className="datum-ops__hint">
@@ -191,7 +240,8 @@ export function NewContentFlow({ templates, mode, pipelineReady, runActive, bloc
                   aria-checked={templateId === t.id}
                   className={`datum-new__card${templateId === t.id ? ' is-selected' : ''}`}
                   key={t.id}
-                  onClick={() => setTemplateId(t.id)}
+                  disabled={pending}
+                  onClick={() => chooseTemplate(t.id)}
                   onKeyDown={(event) => chooseWithKeyboard(event, index)}
                   role="radio"
                   tabIndex={templateId === t.id || (templateId === null && index === 0) ? 0 : -1}
@@ -204,81 +254,81 @@ export function NewContentFlow({ templates, mode, pipelineReady, runActive, bloc
                   </em>
                 </button>
               ))}
-              <Link className="datum-new__card datum-new__card--add" href="/admin/ops/templates">
-                <strong>+ New template</strong>
-                <span>Define your own shape and rules.</span>
-              </Link>
             </div>
           )}
+          {chosen?.intent ? <p className="datum-new__intent">{chosen.intent}</p> : null}
         </div>
       </section>
 
       {chosen ? (
         <section className="datum-ops__panel">
-          <h2>About…</h2>
+          <h2>Choose a topic</h2>
           <div className="datum-ops__panel-body">
-            <div className="datum-ops__tabs datum-ops__tabs--pills" role="tablist" style={{ display: 'inline-flex', marginBottom: 12 }}>
-              <button aria-selected={path === 'suggest'} className={path === 'suggest' ? 'is-active' : undefined} onClick={() => setPath('suggest')} role="tab" type="button">
-                Suggest topics
-              </button>
-              <button aria-selected={path === 'keyword'} className={path === 'keyword' ? 'is-active' : undefined} onClick={() => setPath('keyword')} role="tab" type="button">
-                I know the keyword
-              </button>
+            <div
+              className="datum-ops__tabs datum-ops__tabs--pills"
+              role="tablist"
+              style={{ display: 'inline-flex', marginBottom: 12 }}
+            >
+              {(['suggest', 'keyword'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  aria-selected={path === tab}
+                  className={path === tab ? 'is-active' : undefined}
+                  disabled={pending}
+                  onClick={() => {
+                    resetRequest()
+                    setPath(tab)
+                  }}
+                  role="tab"
+                  type="button"
+                >
+                  {tab === 'suggest' ? 'Suggest topics' : 'I know the keyword'}
+                </button>
+              ))}
             </div>
 
             {path === 'suggest' ? (
               <TopicDiscovery
                 mode={mode}
-                pipelineReady={pipelineReady}
-                templateId={chosen.id}
-                templates={templates}
+                creating={pending}
+                onChange={resetRequest}
+                renderCreate={renderCreate}
               />
             ) : (
-              <form className="datum-ops__period" onSubmit={createFromKeyword}>
+              <form
+                className="datum-new__keyword"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  create(keywordSelection)
+                }}
+              >
                 <label className="datum-ops__field" style={{ flex: '1 1 320px', marginBottom: 0 }}>
                   <span>Keyword the piece should rank for</span>
                   <input
                     disabled={pending}
-                    onChange={(e) => setKeyword(e.target.value)}
+                    onChange={(e) => {
+                      resetRequest()
+                      setKeyword(e.target.value)
+                    }}
                     placeholder="e.g. espresso machine maintenance"
                     type="text"
                     value={keyword}
                   />
                 </label>
-                {confirming ? (
-                  <>
-                    <button
-                      className="datum-ops__btn datum-ops__btn--primary"
-                      disabled={pending}
-                      onClick={() => create(true)}
-                      type="button"
-                    >
-                      Confirm
-                    </button>
-                    <button
-                      className="datum-ops__btn"
-                      disabled={pending}
-                      onClick={() => setConfirming(false)}
-                      type="button"
-                    >
-                      Cancel
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    className="datum-ops__btn datum-ops__btn--primary"
-                    disabled={pending || !pipelineReady || !keyword.trim()}
-                    type="submit"
-                  >
-                    {pending ? 'Creating…' : `Create ${chosen.name}`}
-                  </button>
-                )}
+                {renderCreate(keywordSelection)}
               </form>
             )}
-            {confirming ? (
-              <p className="datum-ops__warn">This calls paid providers. Continue?</p>
+            {error ? (
+              <p className="datum-ops__error" role="alert">
+                {error}{' '}
+                {existingId && (
+                  <Link href={`/admin/ops/articles/${existingId}`}>Open existing piece</Link>
+                )}
+                {savedId ? (
+                  <Link href={`/admin/ops/articles/${savedId}`}>Open saved piece</Link>
+                ) : null}
+              </p>
             ) : null}
-            {error ? <p className="datum-ops__error">{error}</p> : null}
           </div>
         </section>
       ) : null}
@@ -291,6 +341,7 @@ export function NewContentFlow({ templates, mode, pipelineReady, runActive, bloc
             researches them. Each one stops at its brief for you, like anything else.
           </p>
           <ContentRunForm
+            key={chosen?.id}
             mode={mode}
             pipelineReady={pipelineReady}
             runActive={runActive}

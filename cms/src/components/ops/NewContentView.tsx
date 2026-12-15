@@ -2,11 +2,9 @@ import type { AdminViewServerProps } from 'payload'
 import { DefaultTemplate } from '@payloadcms/next/templates'
 import { Gutter } from '@payloadcms/ui'
 import { redirect } from 'next/navigation'
-import React from 'react'
 
-import type { Template } from '../../payload-types'
-import { loadWorkspaceSetup } from '../../lib/loadWorkspaceReadiness'
-import { NewContentFlow, type TemplateCard } from './NewContentFlow'
+import { loadNewContentData } from '../../lib/loadWorkspaceReadiness'
+import { NewContentFlow } from './NewContentFlow'
 
 export async function NewContentView(props: AdminViewServerProps) {
   const { initPageResult, params, searchParams } = props
@@ -16,28 +14,7 @@ export async function NewContentView(props: AdminViewServerProps) {
     redirect('/admin/login')
   }
 
-  const [{ docs }, setup] = await Promise.all([
-    req.payload.find({
-      collection: 'templates',
-      // The cards show these three; the outline and example are rich text.
-      select: { name: true, intent: true, requiredSections: true },
-      depth: 0,
-      limit: 50,
-      pagination: false,
-      sort: 'name',
-      user: req.user,
-      overrideAccess: false,
-    }),
-    loadWorkspaceSetup(req.payload),
-  ])
-
-  const templates: TemplateCard[] = (docs as Template[]).map((t) => ({
-    id: t.id,
-    name: t.name,
-    intent: t.intent ?? null,
-    requiredSections: t.requiredSections?.length ?? 0,
-  }))
-  const r = setup.readiness
+  const { templates, readiness: r, runActive } = await loadNewContentData(req.payload, req.user)
 
   return (
     <DefaultTemplate
@@ -68,8 +45,8 @@ export async function NewContentView(props: AdminViewServerProps) {
             ...r.runtime.blockers.map((message) => ({ asset: null, message })),
           ]}
           mode={r.mode}
-          pipelineReady={r.runtime.ready && r.governance.ready && r.content.ready}
-          runActive={setup.latestRun?.status === 'queued' || setup.latestRun?.status === 'running'}
+          pipelineReady={r.runtime.ready && r.ready}
+          runActive={runActive}
           templates={templates}
         />
       </Gutter>

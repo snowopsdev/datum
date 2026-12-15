@@ -1,3 +1,4 @@
+import { QueueActivity } from './collections/QueueActivity'
 import { SetupSuggestions } from './collections/SetupSuggestions'
 import { SetupSuggestionScan } from './globals/SetupSuggestionScan'
 import { CollectSetupSuggestionsTask } from './jobs/collectSetupSuggestions'
@@ -163,6 +164,7 @@ export default buildConfig({
     },
   },
   collections: [
+    QueueActivity,
     SetupSuggestions,
     Users,
     Media,

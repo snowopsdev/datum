@@ -1,5 +1,7 @@
 'use server'
 
+import { lockEditorRevision } from '../../lib/editorRevision'
+import { withPayloadTransaction } from '../../lib/payloadTransaction'
 import { revalidatePath } from 'next/cache'
 import { completeSuggestionAfterEdit } from '../../lib/setupSuggestions/decisions'
 import { governanceAuditContext } from '../../lib/governanceAudit'
@@ -8,7 +10,11 @@ import { requireUser } from '../../lib/requireUser'
 
 import { randomUUID } from 'node:crypto'
 
-import { type BrandVoiceContent, brandVoiceContentOf, parseBrandVoiceContent } from '../../lib/brandVoice'
+import {
+  type BrandVoiceContent,
+  brandVoiceContentOf,
+  parseBrandVoiceContent,
+} from '../../lib/brandVoice'
 import {
   BrandVoiceExtractionError,
   extractBrandVoiceFromText,
@@ -60,19 +66,24 @@ export async function createBrandVoiceDraftAction(
 export async function saveBrandVoiceDraftAction(
   id: number,
   input: BrandVoiceInput,
+  openedAt: string | null,
   suggestionId?: number,
 ): Promise<ActionResult<{ updatedAt: string; saved: BrandVoiceContent }>> {
   return attempt('Could not save the brand voice.', async () => {
     const { payload, user } = await requireUser('Unauthorized')
-    const doc = await payload.update({
-      collection: 'brand-voices',
-      id,
-      data: toData(input),
-      context: governanceAuditContext(user, 'brand_voice_updated', 'Brand voice saved', {
-        step: input.onboardingStep ?? null,
-      }),
-      user,
-      overrideAccess: false,
+    const doc = await withPayloadTransaction(payload, user, async (tx) => {
+      await lockEditorRevision(tx, 'brand-voices', id, openedAt)
+      return payload.update({
+        req: tx.req,
+        collection: 'brand-voices',
+        id,
+        data: toData(input),
+        context: governanceAuditContext(user, 'brand_voice_updated', 'Brand voice saved', {
+          step: input.onboardingStep ?? null,
+        }),
+        user,
+        overrideAccess: false,
+      })
     })
     await completeSuggestionAfterEdit(payload, user, suggestionId, 'brand-voice')
     revalidatePath(VIEW_PATH)

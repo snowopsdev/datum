@@ -19,7 +19,7 @@ export const DECISION_LABEL: Record<InformationGainRunView['decision'], string> 
 /**
  * The one prop shape every status panel takes.
  *
- * Uniform on purpose: `PANEL_FOR_STATUS` picks a component by status, so the
+ * Uniform on purpose: `PANEL_FOR_KEY` picks a component by status, so the
  * page cannot know which of these a given panel will read. Panels own their
  * own form state (notes, justification, the schedule input) because exactly
  * one of them renders at a time — a status is a single value.

@@ -1,4 +1,4 @@
-import { loadWorkspaceSetup } from '@/lib/loadWorkspaceReadiness'
+import { loadNewContentData, loadWorkspaceSetup } from '@/lib/loadWorkspaceReadiness'
 import { loadSetupChecklistData } from '@/components/ops/setupChecklistData'
 import { loadSourceReviewArticles } from '@/components/ops/sourceReviewData'
 import { randomUUID } from 'node:crypto'
@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import config from '@/payload.config'
 import { loadContentPage } from '@/components/ops/contentListData'
 import { readAuditDetails } from '@/lib/readAuditDetails'
-import { loadReportCosts } from '@/lib/reportQueries'
+import { loadCostLedger, loadReportCosts } from '@/lib/reportQueries'
 import { summarizeReportArticles } from '@/lib/articleReportSummary'
 
 let payload: Payload
@@ -135,39 +135,52 @@ describe('admin queries against Postgres', () => {
     }
   })
 
-  it('reads only the status of the newest run for the setup data', async () => {
-    const template = await payload.create({
-      collection: 'templates',
-      overrideAccess: true,
-      data: { name: `${prefix} run template` },
-    })
-    const run = await payload.create({
-      collection: 'pipeline-runs',
-      overrideAccess: true,
-      data: {
-        runId: `${prefix}-run`,
-        source: 'cli',
-        status: 'succeeded',
-        mode: 'mock',
-        template: template.id,
-        requestedCount: 1,
-        configFingerprint: 'UNUSED_RUN_MARKER',
-        configSnapshot: { marker: 'UNUSED_RUN_MARKER' },
-        requestedBy: 'perf-test',
-      },
-    })
+  it('shares template reads and detects an active run even after a newer one settled', async () => {
+    const makeRun = (status: 'queued' | 'succeeded') =>
+      payload.create({
+        collection: 'pipeline-runs',
+        data: {
+          runId: `${prefix}-${status}`,
+          source: 'cli',
+          status,
+          mode: 'mock',
+          requestedCount: 1,
+          articles: status === 'queued' ? [ids[0]] : [],
+          configFingerprint: prefix,
+          configSnapshot: {},
+          requestedBy: 'perf-test',
+        },
+      })
+    const queued = await makeRun('queued')
+    const settled = await makeRun('succeeded')
     const find = vi.spyOn(payload, 'find')
     try {
       const setup = await loadWorkspaceSetup(payload)
-      const index = find.mock.calls.findIndex(([options]) => options.collection === 'pipeline-runs')
-      expect(index).toBeGreaterThanOrEqual(0)
-      const loaded = await find.mock.results[index].value
-      expect(loaded.docs.map((doc: object) => Object.keys(doc).sort())).toEqual([['id', 'status']])
-      expect(setup.latestRun).toEqual({ status: 'succeeded' })
+      expect(find.mock.calls.some(([options]) => options.collection === 'pipeline-runs')).toBe(
+        false,
+      )
+      find.mockClear()
+      const data = await loadNewContentData(payload, user)
+      expect(data.runActive).toBe(true)
+      expect(data.readiness.configFingerprint).toBe(setup.readiness.configFingerprint)
+      expect(
+        find.mock.calls.filter(([options]) => options.collection === 'templates'),
+      ).toHaveLength(1)
+      find.mockClear()
+      const board = await loadContentPage(req, { filter: 'working', q: prefix })
+      expect(board.articles).toMatchObject([{ id: ids[0], stalled: false }])
+      expect(board.latestRun).toMatchObject({ status: 'queued', articleCount: 1 })
+      expect(board.latestRun).not.toHaveProperty('activity')
+      expect(
+        find.mock.calls.filter(([options]) => options.collection === 'pipeline-runs'),
+      ).toHaveLength(1)
+      expect(find.mock.calls.some(([options]) => options.collection === 'cost-log')).toBe(false)
     } finally {
       find.mockRestore()
-      await payload.delete({ collection: 'pipeline-runs', id: run.id, overrideAccess: true })
-      await payload.delete({ collection: 'templates', id: template.id, overrideAccess: true })
+      await payload.delete({
+        collection: 'pipeline-runs',
+        where: { id: { in: [queued.id, settled.id] } },
+      })
     }
   })
 
@@ -193,6 +206,7 @@ describe('admin queries against Postgres', () => {
       'archived',
       'id',
       'keyword',
+      'pipelineMode',
       'stalled',
       'status',
       'templateName',
@@ -296,6 +310,11 @@ describe('admin queries against Postgres', () => {
         inputTokens: 10052,
         outputTokens: 5026,
       })
+      const since = new Date(0).toISOString()
+      const cli = await loadCostLedger(payload.db, since)
+      const admin = await loadReportCosts(req, { createdAtFrom: since })
+      expect(cli.aggregate).toEqual(admin.aggregate)
+      expect(cli.aggregate.rowCount).toBeGreaterThanOrEqual(5026)
       expect(JSON.stringify(result)).not.toContain('UNUSED_COST_REQUEST')
       expect(find.mock.calls.filter(([options]) => options.collection === 'cost-log')).toHaveLength(
         0,
@@ -306,6 +325,39 @@ describe('admin queries against Postgres', () => {
     const empty = await loadReportCosts(req, { pipelineRunId: `${prefix}-empty` })
     expect(empty.aggregate.rowCount).toBe(0)
   }, 120000)
+
+  it('keeps lifetime article and workspace spend separate from the CLI reporting period', async () => {
+    const future = '2100-01-01T00:00:00Z'
+    const before = await loadCostLedger(payload.db, future)
+    const published = await payload.create({
+      collection: 'articles',
+      data: { keyword: prefix + ' published', title: prefix, status: 'published' },
+    })
+    ids.push(published.id)
+    const sample = await payload.create({
+      collection: 'articles',
+      data: { keyword: prefix + ' sample', status: 'published' },
+      context: { pipelineMode: 'mock' },
+    })
+    ids.push(sample.id)
+    for (const [article, costUsd] of [
+      [published.id, 3],
+      [sample.id, 4],
+      [ids[0], 2],
+      [null, 1],
+    ] as const) {
+      await payload.create({
+        collection: 'cost-log',
+        data: { pipelineRunId: prefix + '-lifetime', stage: 'generate', article, costUsd },
+      })
+    }
+    const after = await loadCostLedger(payload.db, future)
+    expect(after.aggregate.rowCount).toBe(0)
+    expect(after.publishedCount - before.publishedCount).toBe(1)
+    expect(after.publishedSpend - before.publishedSpend).toBeCloseTo(3)
+    expect(after.allTimeSpend - before.allTimeSpend).toBeCloseTo(9)
+    expect(after.workspaceSpend - before.workspaceSpend).toBeCloseTo(1)
+  })
 
   it('preserves stage/model totals, null buckets, and inclusive period filters', async () => {
     const pipelineRunId = `${prefix}-quoted'run`
@@ -392,7 +444,8 @@ it('report summaries preserve missing decisions, QA denominators, and spend', ()
   expect(summary.articleCount).toBe(3)
   expect(summary.st).toEqual({ t: 2, p: 1 })
   expect(summary.ig.scored).toBe(1)
-  expect(summary.waste).toBe(4)
+  expect(summary.failureCount).toBe(summary.failures.length)
+  expect(summary.reviewCount).toBe(summary.igReviewQueue.length)
   expect(summary.failures[0].details).toEqual(['bad heading'])
   expect(summary.igReviewQueue[0].informationGain).toBeNull()
 })

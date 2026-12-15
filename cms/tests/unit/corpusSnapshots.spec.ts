@@ -8,6 +8,7 @@ const findField = (fields: Field[], name: string): Field | undefined =>
   fields.find((f) => 'name' in f && f.name === name)
 
 const topLevelFields: Array<{ name: string; type: string }> = [
+  { name: 'mode', type: 'select' },
   { name: 'keyword', type: 'text' },
   { name: 'keywordKey', type: 'text' },
   { name: 'country', type: 'text' },

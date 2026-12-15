@@ -1,83 +1,91 @@
 import type { Payload, TypedUser } from 'payload'
 import { createLocalReq } from 'payload'
 
-import { ACTIVE_RUN_STATUSES } from '../../lib/activeRuns'
+import { activeRunArticleIds, loadActiveRuns } from '../../lib/activeRuns'
 import { loadReportCosts } from '../../lib/reportQueries'
 
-import { type RunActivityDTO, type RunStatusDTO, toRunFailures } from './boardTypes'
+import type { PipelineRun } from '../../payload-types'
+import {
+  type RunActivityDTO,
+  type RunStatusDTO,
+  type RunSummaryDTO,
+  toRunFailures,
+} from './boardTypes'
 
-const RUN_SELECT = {
-  runId: true,
-  status: true,
-  mode: true,
-  source: true,
-  startedAt: true,
-  createdAt: true,
-  completedAt: true,
-  articles: true,
-  finalStatuses: true,
-  warnings: true,
-  errorSummary: true,
-} as const
+type RunRecord = Pick<
+  PipelineRun,
+  | 'runId'
+  | 'status'
+  | 'mode'
+  | 'createdAt'
+  | 'startedAt'
+  | 'articles'
+  | 'completedAt'
+  | 'finalStatuses'
+  | 'warnings'
+  | 'errorSummary'
+>
 
-/**
- * Far more than can queue behind one another in practice. It bounds the read,
- * so "and N more queued" stops counting at this many active runs.
- */
-const ACTIVE_RUNS_READ = 50
+/** Follow the executing run, then the oldest queued one, then the latest result. */
+export async function currentRun(
+  payload: Payload,
+  user: TypedUser | null,
+  activeRuns: RunRecord[],
+): Promise<RunRecord | null> {
+  if (activeRuns.length) return activeRuns.find((r) => r.status === 'running') ?? activeRuns[0]
+  const { docs } = await payload.find({
+    collection: 'pipeline-runs',
+    user: user ?? undefined,
+    overrideAccess: false,
+    select: {
+      runId: true,
+      status: true,
+      mode: true,
+      startedAt: true,
+      createdAt: true,
+      articles: true,
+      completedAt: true,
+      finalStatuses: true,
+      warnings: true,
+      errorSummary: true,
+    },
+    sort: ['-createdAt', '-id'],
+    limit: 1,
+    pagination: false,
+    depth: 0,
+  })
+  return docs[0] ?? null
+}
 
-/**
- * The run the status bar should follow, for the content list's status panel.
- *
- * `selected` runs queue behind an active one, so the newest run is usually the
- * one that has not started. The bar follows the one that is executing: the
- * `running` run, else the oldest `queued` one (the next to start), else the
- * newest settled run. `activeRunIds` lists every active run so the bar can say
- * how many are waiting and notice when any of them settles.
- *
- * Polled from the client while a run is in flight, so it stays deliberately
- * small: no article bodies, no scorecards, just what a person needs to answer
- * "is it still going, and did it work".
- */
+/** The board panel has no use for per-article progress or model activity. */
+export function runSummary(run: RunRecord): RunSummaryDTO {
+  const started = run.startedAt ?? run.createdAt
+  return {
+    status: run.status,
+    mode: run.mode,
+    startedLabel: new Date(started).toLocaleTimeString(),
+    articleCount: run.articles?.length ?? 0,
+    finalStatuses:
+      run.finalStatuses &&
+      typeof run.finalStatuses === 'object' &&
+      !Array.isArray(run.finalStatuses)
+        ? (run.finalStatuses as Record<string, number>)
+        : {},
+    failures: toRunFailures(run.warnings),
+    errorSummary: run.errorSummary ?? null,
+  }
+}
+
+/** Only the global run bar polls for progress. Bound the queue preview, not board membership. */
 export async function loadLatestRun(
   payload: Payload,
   user: TypedUser,
 ): Promise<RunStatusDTO | null> {
-  const { docs: activeRuns } = await payload.find({
-    collection: 'pipeline-runs',
-    where: { status: { in: [...ACTIVE_RUN_STATUSES] } },
-    user,
-    overrideAccess: false,
-    select: RUN_SELECT,
-    sort: 'createdAt',
-    limit: ACTIVE_RUNS_READ,
-    pagination: false,
-    depth: 0,
-  })
-  const run =
-    activeRuns.find((r) => r.status === 'running') ??
-    activeRuns[0] ??
-    (
-      await payload.find({
-        collection: 'pipeline-runs',
-        user,
-        overrideAccess: false,
-        select: RUN_SELECT,
-        sort: '-createdAt',
-        limit: 1,
-        pagination: false,
-        depth: 0,
-      })
-    ).docs[0]
+  const activeRuns = await loadActiveRuns(payload, user, 50)
+  const run = await currentRun(payload, user, activeRuns)
   if (!run) return null
-  const started = run.startedAt ?? run.createdAt
-
-  // Only while it matters: a settled run's articles are already on the
-  // content list, and this action is polled from every admin page.
   const active = run.status === 'queued' || run.status === 'running'
-  const ids = Array.isArray(run.articles)
-    ? run.articles.flatMap((a) => (typeof a === 'number' ? [a] : a?.id ? [a.id] : []))
-    : []
+  const ids = active ? [...activeRunArticleIds([run])] : []
   const [found, totals, latest] = await Promise.all([
     active && ids.length > 0
       ? payload.find({
@@ -94,7 +102,9 @@ export async function loadLatestRun(
     // Totals come from SQL: a long run writes more cost rows than any read
     // limit, and a capped sum quietly stops rising.
     active
-      ? loadReportCosts(await createLocalReq({ user }, payload), { pipelineRunId: run.runId })
+      ? createLocalReq({ user }, payload).then((req) =>
+          loadReportCosts(req, { pipelineRunId: run.runId }),
+        )
       : null,
     active
       ? payload.find({
@@ -125,25 +135,13 @@ export async function loadLatestRun(
     }
   }
   return {
+    ...runSummary(run),
     runId: run.runId,
-    status: run.status,
-    mode: run.mode,
-    source: run.source,
     createdAtIso: new Date(run.createdAt).toISOString(),
-    startedLabel: started ? new Date(started).toLocaleTimeString() : 'just now',
-    startedAtIso: started ? new Date(started).toISOString() : null,
-    articleCount: ids.length,
+    startedAtIso: run.startedAt ? new Date(run.startedAt).toISOString() : null,
     articles,
     completedAtIso: run.completedAt ? new Date(run.completedAt).toISOString() : null,
     activity,
     activeRunIds: activeRuns.map((r) => r.runId),
-    finalStatuses:
-      run.finalStatuses &&
-      typeof run.finalStatuses === 'object' &&
-      !Array.isArray(run.finalStatuses)
-        ? (run.finalStatuses as Record<string, number>)
-        : {},
-    failures: toRunFailures(run.warnings),
-    errorSummary: run.errorSummary ?? null,
   }
 }

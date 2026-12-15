@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 /**
@@ -46,4 +46,16 @@ it('states the chosen template instead of asking again', () => {
 
   expect(screen.queryByLabelText('Content template')).toBeNull()
   expect(screen.getByText('How-To')).toBeTruthy()
+})
+
+it('requires a fresh live confirmation after the topic count changes', () => {
+  render(React.createElement(ContentRunForm, {
+    templates, mode: 'live', pipelineReady: true, runActive: false,
+  }))
+  const submit = screen.getByRole('button', { name: 'Find gaps and research them' }) as HTMLButtonElement
+  expect(submit.disabled).toBe(true)
+  fireEvent.click(screen.getByRole('checkbox'))
+  expect(submit.disabled).toBe(false)
+  fireEvent.change(screen.getByLabelText('Topics'), { target: { value: '3' } })
+  expect(submit.disabled).toBe(true)
 })

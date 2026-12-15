@@ -20,4 +20,5 @@ export function revalidatePublishedArticle(article: {
   if (slug) revalidatePath(`/articles/${slug}`)
   // The home page lists published articles and is ISR too.
   revalidatePath('/')
+  revalidatePath('/sitemap.xml')
 }

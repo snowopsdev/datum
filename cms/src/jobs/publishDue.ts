@@ -1,3 +1,5 @@
+import { excludeSamples, samplePublishingAllowed } from '../lib/runMode'
+import { trackTask } from '../lib/queueActivity'
 import type { TaskConfig } from 'payload'
 
 type PublishDueTask = {
@@ -24,6 +26,7 @@ type PublishDueTask = {
  */
 export const PublishDueTask: TaskConfig<PublishDueTask> = {
   slug: 'publish-due',
+  ...trackTask('scheduled', 'publish-due'),
   label: 'Publish due articles',
   retries: 0,
   schedule: [{ cron: '0 */5 * * * *', queue: 'scheduled' }],
@@ -35,6 +38,7 @@ export const PublishDueTask: TaskConfig<PublishDueTask> = {
       where: {
         and: [
           { status: { equals: 'approved' } },
+          ...(samplePublishingAllowed() ? [] : [excludeSamples()]),
           { publishAt: { less_than_equal: new Date().toISOString() } },
           { archived: { not_equals: true } },
         ],

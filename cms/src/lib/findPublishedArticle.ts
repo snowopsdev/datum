@@ -1,3 +1,4 @@
+import { excludeSamples, samplePublishingAllowed } from './runMode'
 import { cache } from 'react'
 import type { Payload, Where } from 'payload'
 
@@ -41,7 +42,11 @@ const publicFields = {
  * `not_equals: true` rather than `equals: false` so a row with no value counts.
  */
 export const PUBLIC: Where = {
-  and: [{ status: { equals: 'published' } }, { archived: { not_equals: true } }],
+  and: [
+    { status: { equals: 'published' } },
+    { archived: { not_equals: true } },
+    ...(samplePublishingAllowed() ? [] : [excludeSamples()]),
+  ],
 }
 
 /** Resolve a published article by slug, or by numeric id when the path is an ID fallback. */

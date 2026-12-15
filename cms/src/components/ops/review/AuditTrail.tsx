@@ -1,6 +1,7 @@
 'use client'
 
-import React from 'react'
+import { useState, useTransition } from 'react'
+import { olderAuditAction } from '../auditActions'
 
 import { AuditEvidence } from '../AuditEvidence'
 import { auditEventLabel, type AuditSummary } from '../auditTypes'
@@ -136,11 +137,34 @@ function RunGroup({
 /** Every change, run, model call, and decision on this piece. */
 export function AuditTrail({
   articleId,
-  entries,
+  entries: initial,
+  total = initial.length,
 }: {
   articleId: number
   entries: AuditSummary[]
+  total?: number
 }) {
+  const [older, setOlder] = useState<AuditSummary[]>([])
+  const [more, setMore] = useState(initial.length < total)
+  const [busy, start] = useTransition()
+  const [failed, setFailed] = useState(false)
+  const entries = [...initial, ...older]
+  const loadMore = () =>
+    start(async () => {
+      const last = entries.at(-1)
+      if (!last) return
+      setFailed(false)
+      try {
+        const result = await olderAuditAction(articleId, {
+          ...last.source,
+          createdAt: last.createdAt,
+        })
+        setOlder((old) => [...old, ...result.entries])
+        setMore(result.more)
+      } catch {
+        setFailed(true)
+      }
+    })
   const rows = groupAuditEvents(entries)
   return (
     <section className="datum-ops__audit" aria-labelledby="audit-trail-heading">
@@ -150,11 +174,14 @@ export function AuditTrail({
           <p>Every change, run, model call, and decision on this piece.</p>
         </div>
         <span>
-          {entries.length} event{entries.length === 1 ? '' : 's'}
+          {entries.length < total ? `${entries.length} of ${total}` : entries.length} event
+          {total === 1 ? '' : 's'}
         </span>
       </div>
       {entries.length === 0 ? (
-        <p className="datum-ops__empty">Nothing recorded yet. Tracking starts with the next change.</p>
+        <p className="datum-ops__empty">
+          Nothing recorded yet. Tracking starts with the next change.
+        </p>
       ) : (
         <ol className="datum-ops__timeline">
           {rows.map((row) =>
@@ -166,6 +193,12 @@ export function AuditTrail({
           )}
         </ol>
       )}
+      {more && (
+        <button type="button" className="datum-ops__btn" onClick={loadMore} disabled={busy}>
+          {busy ? 'Loading…' : 'Load older events'}
+        </button>
+      )}
+      {failed && <p role="alert">Could not load earlier history. Try again.</p>}
     </section>
   )
 }

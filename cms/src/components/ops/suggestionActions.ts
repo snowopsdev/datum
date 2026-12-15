@@ -75,7 +75,7 @@ export async function acceptSuggestionAction(
         bannedWords: banned.some((w) => w.word.toLowerCase() === phrase.toLowerCase())
           ? banned
           : [...banned, { word: phrase, note: 'Removed repeatedly by reviewers' }],
-      })
+      }, assets.voice.updatedAt)
       if (!saved.ok) return { ok: false, error: saved.error }
     } else if (row.kind === 'unbacked_claim') {
       const claim = typeof p.claim === 'string' ? p.claim.trim() : ''

@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 
 import { unwrap } from '../../actionResult'
 import { approveArticleAction, publishArticleAction } from '../../actions'

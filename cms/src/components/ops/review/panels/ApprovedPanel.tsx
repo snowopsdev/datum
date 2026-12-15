@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { unwrap } from '../../actionResult'
 import { publishArticleAction, scheduleArticleAction, unscheduleArticleAction } from '../../actions'

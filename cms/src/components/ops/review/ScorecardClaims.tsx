@@ -1,7 +1,5 @@
 'use client'
 
-import React from 'react'
-
 import type { InformationGainRunView, ScorecardClaim } from '../articleStatus'
 
 /** How a source's quality score was arrived at — see `Evidence.qualitySource`. */

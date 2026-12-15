@@ -1,7 +1,5 @@
 'use client'
 
-import React from 'react'
-
 import type { AuditTimelineEntry } from './articleStatus'
 
 type Props = {

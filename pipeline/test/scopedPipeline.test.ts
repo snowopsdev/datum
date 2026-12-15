@@ -48,6 +48,7 @@ it('advances only the article ids assigned to a scoped run', async () => {
     [1, article(1)],
     [2, article(2)],
   ])
+  const candidates: Array<Record<string, unknown>> = []
   const costRows: Array<Record<string, unknown>> = []
   const snapshotRows: Array<Record<string, unknown>> = []
   const igRunRows: Array<Record<string, unknown>> = []
@@ -59,6 +60,7 @@ it('advances only the article ids assigned to a scoped run', async () => {
       collection: string
       where?: Record<string, unknown>
     }) => {
+      if (collection === 'evidence-source-candidates') return { docs: [] }
       if (collection === 'cost-log') {
         // Every stage that reads cost rows sums one article's: `{ article: { equals } }`.
         const articleId = (where?.article as { equals?: number } | undefined)?.equals
@@ -93,6 +95,10 @@ it('advances only the article ids assigned to a scoped run', async () => {
       if (collection === 'information-gain-runs') {
         igRunRows.push({ id: igRunRows.length + 1, ...data })
         return igRunRows[igRunRows.length - 1]
+      }
+      if (collection === 'evidence-source-candidates') {
+        candidates.push(data)
+        return { id: candidates.length, ...data }
       }
       assert.equal(collection, 'cost-log')
       costRows.push(data)
@@ -161,6 +167,11 @@ it('advances only the article ids assigned to a scoped run', async () => {
     tenant: emptyTenantContext(),
   }
 
+  const empty = await runPipeline(ctx, { articleIds: [] })
+  assert.deepEqual(empty.articleIds, [])
+  assert.equal(articles.get(1)?.status, 'topic_selected')
+  assert.equal(articles.get(2)?.status, 'topic_selected')
+
   // Research stops at the brief checkpoint; nothing else moves in that run.
   const researched = await runPipeline(ctx, { articleIds: [1] })
   assert.equal(researched.failed, 0, 'research should not have failed any article')
@@ -178,6 +189,7 @@ it('advances only the article ids assigned to a scoped run', async () => {
   assert.equal(articles.get(1)?.status, 'verified')
   assert.equal(igRunRows.length, 1, 'the scoped run should have written one information-gain run')
   assert.equal(igRunRows[0]?.decision, 'PASS')
+  assert.ok(candidates.length > 0, 'the scoped run should record newly observed sources')
   assert.equal(articles.get(2)?.status, 'topic_selected')
   assert.deepEqual(result.articleIds, [1])
   assert.deepEqual(result.finalStatuses, { verified: 1 })

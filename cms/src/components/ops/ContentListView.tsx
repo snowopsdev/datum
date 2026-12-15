@@ -3,11 +3,9 @@ import { DefaultTemplate } from '@payloadcms/next/templates'
 import { Gutter } from '@payloadcms/ui'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import React from 'react'
 
 import { modeFromEnv } from '../../lib/workspaceReadiness'
 import { loadContentPage } from './contentListData'
-import { loadLatestRun } from './latestRun'
 import { ContentList } from './ContentList'
 
 export async function ContentListView(props: AdminViewServerProps) {
@@ -18,11 +16,8 @@ export async function ContentListView(props: AdminViewServerProps) {
     redirect('/admin/login')
   }
 
-  const [content, latestRun, suggestions] = await Promise.all([
+  const [content, suggestions] = await Promise.all([
     loadContentPage(req, searchParams as Record<string, string | string[] | undefined>),
-    // The loader, not `latestRunAction`: this page already has its request and
-    // user, so the action's own auth round trip would be repeated work.
-    loadLatestRun(req.payload, req.user).catch(() => null),
     req.payload.count({
       collection: 'setup-suggestions',
       where: { status: { equals: 'open' } },
@@ -52,7 +47,7 @@ export async function ContentListView(props: AdminViewServerProps) {
             </Link>
           </p>
         ) : null}
-        <ContentList content={content} latestRun={latestRun} mode={modeFromEnv(process.env)} />
+        <ContentList content={content} mode={modeFromEnv(process.env)} />
       </Gutter>
     </DefaultTemplate>
   )

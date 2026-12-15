@@ -1,10 +1,9 @@
 import type { AdminViewServerProps } from 'payload'
 import { DefaultTemplate } from '@payloadcms/next/templates'
 import { Gutter } from '@payloadcms/ui'
-import { redirect } from 'next/navigation'
-import React from 'react'
+import { editorId } from './editorId'
+import { notFound, redirect } from 'next/navigation'
 
-import type { Template } from '../../payload-types'
 import { TemplateConfigEditor } from './TemplateConfigEditor'
 import { toTemplateDTO } from './templateTypes'
 
@@ -19,17 +18,32 @@ export async function TemplateConfigView(props: AdminViewServerProps) {
   const { docs } = await req.payload.find({
     collection: 'templates',
     depth: 0,
-    limit: 50,
+    select: { name: true, requiredSections: true },
+    limit: 0,
     pagination: false,
     sort: 'name',
     user: req.user,
     overrideAccess: false,
   })
 
-  const templates = (docs as Template[]).map(toTemplateDTO)
-  const rawId = searchParams?.id
-  const idStr = Array.isArray(rawId) ? rawId[0] : rawId
-  const initialId = idStr && Number.isFinite(Number(idStr)) ? Number(idStr) : null
+  const initialId = editorId(searchParams?.id) ?? docs[0]?.id ?? null
+  const selected =
+    initialId === null
+      ? null
+      : await req.payload.findByID({
+          collection: 'templates',
+          id: initialId,
+          depth: 0,
+          user: req.user,
+          overrideAccess: false,
+          disableErrors: true,
+        })
+  if (initialId != null && !selected) notFound()
+  const templates = docs.map(({ id, name, requiredSections }) => ({
+    id,
+    name,
+    requiredCount: requiredSections?.length ?? 0,
+  }))
 
   return (
     <DefaultTemplate
@@ -43,7 +57,11 @@ export async function TemplateConfigView(props: AdminViewServerProps) {
       visibleEntities={visibleEntities}
     >
       <Gutter>
-        <TemplateConfigEditor templates={templates} initialId={initialId} />
+        <TemplateConfigEditor
+          key={initialId}
+          templates={templates}
+          selected={selected ? toTemplateDTO(selected) : null}
+        />
       </Gutter>
     </DefaultTemplate>
   )

@@ -231,3 +231,22 @@ describe('pipeline run command', () => {
     }
   }, 40_000)
 })
+
+it('rejects fetch-only filters on run and malformed counts before loading the database', async () => {
+  for (const args of [
+    ['run', '--count', '1', '--template', 'How-To'],
+    ['fetch', '--template', 'How-To', '--count', '2foo'],
+  ]) {
+    await expect(
+      execute(process.execPath, ['--import', tsxLoader, 'pipeline/src/index.ts', ...args], {
+        cwd: path.resolve(process.cwd(), '..'),
+        env: {
+          ...process.env,
+          MOCK_MODE: 'true',
+          DATABASE_URL: 'postgres://localhost:1/unused_test',
+        },
+        timeout: 20000,
+      }),
+    ).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('Usage: pipeline') })
+  }
+}, 45000)

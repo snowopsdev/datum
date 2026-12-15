@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import type { Payload, TypedUser } from 'payload'
 
-import { isRunnableStatus } from '../components/ops/articleStatus'
+import { isRunnableStatus, STATUS_META } from './articleStatusMeta'
+import { checkStageMode } from './runMode'
+import type { PayloadTransaction } from './payloadTransaction'
 import type { Article } from '../payload-types'
 
 import { createPipelineRun } from './createPipelineRun'
@@ -71,8 +73,9 @@ export function gateRunReadiness(
 export async function queueRunForArticles(
   payload: Payload,
   user: TypedUser,
-  docs: Article[],
+  docs: Pick<Article, 'id' | 'status' | 'archived' | 'template' | 'pipelineMode'>[],
   readiness: WorkspaceReadiness,
+  transaction?: PayloadTransaction,
 ): Promise<{ runId: string }> {
   if (docs.length === 0) throw new Error('Those articles no longer exist.')
 
@@ -93,6 +96,10 @@ export async function queueRunForArticles(
     throw new Error(
       `${plural(stalled.length, 'article')} cannot be advanced by a run — open ${stalled.length === 1 ? 'it' : 'them'} to decide what happens next.`,
     )
+  }
+  for (const doc of docs) {
+    const stage = STATUS_META[doc.status].pickupStage
+    if (stage) checkStageMode(doc.pipelineMode, readiness.mode, stage)
   }
   const untemplated = docs.filter((doc) => !doc.template)
   if (untemplated.length > 0) {
@@ -121,8 +128,12 @@ export async function queueRunForArticles(
     articleIds: docs.map((doc) => doc.id),
     requestedBy: user.email || String(user.id),
     readiness,
+    transaction,
   })
 
-  for (const path of AFFECTED_PATHS) revalidatePath(path)
+  // An outer transaction refreshes its views only after it commits.
+  if (!transaction) {
+    for (const path of AFFECTED_PATHS) revalidatePath(path)
+  }
   return { runId }
 }

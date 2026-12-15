@@ -25,6 +25,7 @@ import * as migration_20261109_221312_payload_3_91_auth_fields from './20261109_
 import * as migration_20261110_054316_pipeline_run_lease from './20261110_054316_pipeline_run_lease';
 import * as migration_20261110_055225_article_slug_unique from './20261110_055225_article_slug_unique';
 import * as migration_20261110_055928_clear_published_publish_at from './20261110_055928_clear_published_publish_at';
+import * as migration_20261215_021010_execution_integrity from './20261215_021010_execution_integrity';
 
 export const migrations = [
   {
@@ -160,6 +161,11 @@ export const migrations = [
   {
     up: migration_20261110_055928_clear_published_publish_at.up,
     down: migration_20261110_055928_clear_published_publish_at.down,
-    name: '20261110_055928_clear_published_publish_at'
+    name: '20261110_055928_clear_published_publish_at',
+  },
+  {
+    up: migration_20261215_021010_execution_integrity.up,
+    down: migration_20261215_021010_execution_integrity.down,
+    name: '20261215_021010_execution_integrity'
   },
 ];

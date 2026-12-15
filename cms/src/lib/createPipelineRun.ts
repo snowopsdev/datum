@@ -1,12 +1,15 @@
 import { sql } from '@payloadcms/db-postgres'
-import { createLocalReq, type Payload, type TypedUser } from 'payload'
+import type { Payload, PayloadRequest, TypedUser } from 'payload'
 
-import { activeRunIdForArticles } from './activeRuns'
+import { withPayloadTransaction, type PayloadTransaction } from './payloadTransaction'
+import { ACTIVE_RUN_STATUSES, activeRunIdForArticles } from './activeRuns'
 import type { PipelineRun } from '../payload-types'
 
 import type { WorkspaceReadiness } from './workspaceReadiness'
 
 export interface CreatePipelineRunInput {
+  /** An approval can include this run and job in its own transaction. */
+  transaction?: PayloadTransaction
   source: 'admin' | 'selected'
   templateId: number
   count: number
@@ -45,50 +48,28 @@ export class ArticleInActiveRunError extends ActivePipelineRunError {
   }
 }
 
-type LockedRequest = Awaited<ReturnType<typeof createLocalReq>>
-
-/**
- * Run `fn` inside the run-creation transaction, holding the advisory lock that
- * serialises every launch decision — the CMS's and the CLI's.
- */
-async function withRunCreationLock<T>(
+/** Serialize every launch decision, including the CLI's, until commit. */
+export async function withRunCreationLock<T>(
   payload: Payload,
   user: TypedUser | null,
-  fn: (req: LockedRequest) => Promise<T>,
+  fn: (req: PayloadRequest) => Promise<T>,
+  transaction?: PayloadTransaction,
 ): Promise<T> {
-  // The advisory lock serializes launch decisions. READ COMMITTED gives a
-  // waiter a fresh snapshot after acquiring it; SERIALIZABLE would retain the
-  // snapshot from before the wait and reject valid queued selected runs.
-  const transactionID = await payload.db.beginTransaction({ isolationLevel: 'read committed' })
-  if (transactionID == null)
-    throw new Error('The database could not start a content-run transaction.')
-
-  try {
-    const req = await createLocalReq({ req: { transactionID }, user: user ?? undefined }, payload)
-    const transaction = (
-      payload.db as typeof payload.db & {
-        sessions: Record<string, { db: { execute: (query: unknown) => Promise<unknown> } }>
-      }
-    ).sessions[String(transactionID)]?.db
-    if (!transaction) throw new Error('The content-run transaction session is unavailable.')
-
-    // Serialize the predicate check and insert. This transaction-scoped lock is
-    // automatically released on commit or rollback, including process errors.
-    await transaction.execute(sql`SELECT pg_advisory_xact_lock(424242, 434343)`)
-    const value = await fn(req)
-    await payload.db.commitTransaction(transactionID)
-    return value
-  } catch (error) {
-    await payload.db.rollbackTransaction(transactionID)
-    throw error
+  // READ COMMITTED gives a waiter a fresh snapshot after acquiring the lock.
+  const launch = async ({ db, req }: PayloadTransaction) => {
+    await db.execute(sql`SELECT pg_advisory_xact_lock(424242, 434343)`)
+    return fn(req)
   }
+  return transaction ? launch(transaction) : withPayloadTransaction(payload, user, launch)
 }
 
 /** The active run, if any: queued or running. Read under the creation lock. */
-async function findActiveRun(payload: Payload, req: LockedRequest) {
+async function findActiveRun(payload: Payload, req: PayloadRequest) {
   const active = await payload.find({
     collection: 'pipeline-runs',
-    where: { status: { in: ['queued', 'running'] } },
+    where: { status: { in: [...ACTIVE_RUN_STATUSES] } },
+    select: { runId: true },
+    pagination: false,
     limit: 1,
     depth: 0,
     overrideAccess: true,
@@ -146,7 +127,7 @@ export async function createPipelineRun(
       `A run can carry at most ${MAX_SELECTED_RUN_ARTICLES} articles; select fewer and run them in batches.`,
     )
   }
-  await withRunCreationLock(payload, user, async (req) => {
+  const create = async (req: PayloadRequest) => {
     // Recheck overlap under the creation lock using this transaction. An
     // earlier UI/queue check can race another request that has not committed.
     if (input.articleIds?.length) {
@@ -193,7 +174,8 @@ export async function createPipelineRun(
       overrideAccess: true,
       req,
     })
-  })
+  }
+  await withRunCreationLock(payload, user, create, input.transaction)
 }
 
 export interface CreateCliRunInput {

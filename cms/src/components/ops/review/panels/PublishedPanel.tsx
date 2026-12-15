@@ -1,7 +1,5 @@
 'use client'
 
-import React from 'react'
-
 import { formatAuditTimestamp } from '../../articleStatus'
 import { ArchiveAction, OpenInAdmin } from '../ArchiveAction'
 import type { PanelProps } from '../types'

@@ -1,19 +1,22 @@
 'use server'
 
+import { sql } from '@payloadcms/db-postgres'
 import { revalidatePath } from 'next/cache'
 import { errorMessage } from '../../lib/errorMessage'
 import { requireUser } from '../../lib/requireUser'
 
 import { activeRunIdForArticles } from '../../lib/activeRuns'
 import { CLEARED_INFORMATION_GAIN } from '../../lib/articleReviewGate'
-import { ActivePipelineRunError, ArticleInActiveRunError } from '../../lib/createPipelineRun'
+import { ArticleInActiveRunError } from '../../lib/createPipelineRun'
+import { withPayloadTransaction, type PayloadTransaction } from '../../lib/payloadTransaction'
 import {
   type IcpOption,
   loadActiveAudienceOptions,
   loadWorkspaceSetup,
 } from '../../lib/loadWorkspaceReadiness'
 import { gateRunReadiness, queueRunForArticles } from '../../lib/queueRunForArticles'
-import { CLEARED_SCHEDULE, NULL_QA_RESULTS } from './articleReset'
+import { checkStageMode, runModeFromEnv, type RunMode } from '../../lib/runMode'
+import { CLEARED_SCHEDULE, NULL_QA_RESULTS } from '../../lib/articleReset'
 
 export type BriefActionResult =
   | {
@@ -95,14 +98,60 @@ function resolveAudience(
 const BRIEF_CHANGED_ELSEWHERE =
   'Someone else saved this brief since you opened it. Reload to see their changes.'
 
-/**
- * Save edits to a brief that is waiting for approval.
- *
- * `loadedUpdatedAt` is the article's `updatedAt` as the editor last saw it.
- * The save replaces the whole brief, so without this check a colleague's
- * edit (or an accepted suggestion) made after the page loaded is silently
- * overwritten. `null` means the caller has no version to compare.
- */
+/** Serialize saves and approvals before reading the version either one replaces. */
+async function readLockedBrief(
+  { db, req }: PayloadTransaction,
+  articleId: number,
+  mode: RunMode,
+  loadedUpdatedAt?: string | null,
+) {
+  await db.execute(sql`SELECT id FROM articles WHERE id = ${articleId} FOR NO KEY UPDATE`)
+  const article = await req.payload.findByID({
+    collection: 'articles',
+    id: articleId,
+    req,
+    overrideAccess: false,
+    depth: 0,
+    select: {
+      status: true,
+      archived: true,
+      pipelineMode: true,
+      template: true,
+      brief: true,
+      icp: true,
+      updatedAt: true,
+    },
+  })
+  if (article.archived) throw new Error('Unarchive this piece before editing its brief.')
+  if (article.status !== 'brief_review') {
+    throw new Error('This brief has already been approved or the piece has moved on.')
+  }
+  checkStageMode(article.pipelineMode, mode, 'generate')
+  if (loadedUpdatedAt && Date.parse(article.updatedAt) !== Date.parse(loadedUpdatedAt)) {
+    throw new Error(BRIEF_CHANGED_ELSEWHERE)
+  }
+  return article
+}
+
+/** Use the same editing rules when saving a draft and when approving it in one step. */
+function applyEdits(
+  article: Awaited<ReturnType<typeof readLockedBrief>>,
+  edits: BriefEdits,
+  icps: IcpOption[],
+) {
+  const next = cleanEdits(edits)
+  const previousIcpId = icpIdOf(article.icp)
+  const nextIcpId = edits.icpId ?? previousIcpId
+  next.audience = resolveAudience(next, previousIcpId, nextIcpId, icps)
+  return {
+    saved: { ...next, icpId: nextIcpId },
+    data: {
+      brief: { ...(article.brief ?? {}), ...next },
+      ...(nextIcpId !== previousIcpId ? { icp: nextIcpId } : {}),
+    },
+  }
+}
+
 export async function saveBriefAction(
   articleId: number,
   edits: BriefEdits,
@@ -110,165 +159,108 @@ export async function saveBriefAction(
 ): Promise<BriefActionResult> {
   try {
     const { payload, user } = await requireUser('Sign in to work on a brief.')
-    const article = await payload.findByID({
-      collection: 'articles',
-      id: articleId,
-      depth: 0,
-      select: { status: true, brief: true, icp: true, updatedAt: true },
-    })
-    if (article.status !== 'brief_review') {
-      return { ok: false, error: 'This brief has already been approved; the piece has moved on.' }
-    }
-    // Any difference, not only a later one: two saves in the same millisecond,
-    // or one stamped by an instance with a slower clock, are still two saves.
-    if (loadedUpdatedAt && Date.parse(article.updatedAt) !== Date.parse(loadedUpdatedAt)) {
-      return { ok: false, error: BRIEF_CHANGED_ELSEWHERE }
-    }
-    const next = cleanEdits(edits)
-    const icps = await loadActiveAudienceOptions(payload, user)
-    const previousIcpId = icpIdOf(article.icp)
-    const nextIcpId = edits.icpId ?? previousIcpId
-    next.audience = resolveAudience(next, previousIcpId, nextIcpId, icps)
-    const updated = await payload.update({
-      collection: 'articles',
-      id: articleId,
-      data: {
-        brief: { ...(article.brief ?? {}), ...next },
-        ...(nextIcpId !== previousIcpId ? { icp: nextIcpId } : {}),
-      },
-      user,
-      overrideAccess: false,
-      context: {
-        articleAudit: {
-          actor: actorOf(user),
-          actorType: 'user' as const,
-          event: 'brief_edited',
-          summary: 'Brief edited before approval',
-          details: {
-            sections: next.sections.length,
-            hasNotes: next.notes.length > 0,
-            ...(nextIcpId !== previousIcpId ? { icp: nextIcpId } : {}),
+    const icps = edits.icpId == null ? [] : await loadActiveAudienceOptions(payload, user)
+    const { saved, updatedAt } = await withPayloadTransaction(payload, user, async (tx) => {
+      const article = await readLockedBrief(
+        tx,
+        articleId,
+        runModeFromEnv(process.env),
+        loadedUpdatedAt,
+      )
+      const { saved, data } = applyEdits(article, edits, icps)
+      const updated = await payload.update({
+        collection: 'articles',
+        id: articleId,
+        data,
+        req: tx.req,
+        depth: 0,
+        user,
+        overrideAccess: false,
+        context: {
+          articleAudit: {
+            actor: actorOf(user),
+            actorType: 'user' as const,
+            event: 'brief_edited',
+            summary: 'Brief edited before approval',
+            details: {
+              sections: saved.sections.length,
+              hasNotes: saved.notes.length > 0,
+              ...(data.icp !== undefined ? { icp: data.icp } : {}),
+            },
           },
         },
-      },
+      })
+      return { saved, updatedAt: updated.updatedAt }
     })
     revalidate(articleId)
+    const dropped = edits.sections.length - saved.sections.length
     return {
       ok: true,
-      message:
-        edits.sections.length > next.sections.length
-          ? `Brief saved · ${edits.sections.length - next.sections.length} section${edits.sections.length - next.sections.length === 1 ? '' : 's'} with no heading removed`
-          : 'Brief saved.',
-      saved: { ...next, icpId: nextIcpId },
-      dropped: edits.sections.length - next.sections.length,
-      updatedAt: updated.updatedAt,
+      message: dropped
+        ? `Brief saved · ${dropped} section${dropped === 1 ? '' : 's'} with no heading removed`
+        : 'Brief saved.',
+      saved,
+      dropped,
+      updatedAt,
     }
   } catch (e) {
     return { ok: false, error: errorMessage(e, 'Could not save the brief.') }
   }
 }
 
-/**
- * Approve the brief and start writing.
- *
- * This is the one place the expensive half of the pipeline is set in motion.
- * Approval moves the piece to `researched` — the generate stage's entry status
- * — and queues a run for it, so the editor never has to find a "start" button:
- * saying yes to the brief *is* starting.
- *
- * Which is exactly why it goes through `gateRunReadiness` like every other run
- * entry point rather than asking its own question: an approval in live mode
- * spends money, and this button owned a private readiness check whose wording
- * had already drifted from the board's and which never asked for a live-cost
- * confirmation at all.
- */
+/** Commit the approved brief, its audit event, the run and the job together. */
 export async function approveBriefAction(
   articleId: number,
   edits?: BriefEdits,
-  options?: { confirmLiveCost?: boolean },
+  options?: { confirmLiveCost?: boolean; loadedUpdatedAt?: string | null },
 ): Promise<BriefActionResult> {
   try {
     const { payload, user } = await requireUser('Sign in to work on a brief.')
-    const article = await payload.findByID({
-      collection: 'articles',
-      id: articleId,
-      depth: 0,
-      select: { status: true, template: true, brief: true, icp: true },
-    })
-    if (article.status !== 'brief_review') {
-      return { ok: false, error: 'This brief has already been approved.' }
-    }
-    if (!article.template) {
-      return { ok: false, error: 'Assign a template before approving the brief.' }
-    }
-
-    const setup = await loadWorkspaceSetup(payload)
-    const { readiness } = setup
-    // Before the status write, not after: an approval that moved the piece to
-    // `researched` and then found it could not run would leave it stranded at
-    // a status only a run advances, with the brief no longer editable.
+    const { readiness, icps } = await loadWorkspaceSetup(payload)
     const refusal = gateRunReadiness(readiness, options?.confirmLiveCost)
     if (refusal) return { ok: false, error: refusal }
 
-    const approvedAt = new Date().toISOString()
-    const cleaned = edits ? cleanEdits(edits) : null
-    const previousIcpId = icpIdOf(article.icp)
-    const nextIcpId = edits?.icpId ?? previousIcpId
-    if (cleaned) {
-      cleaned.audience = resolveAudience(cleaned, previousIcpId, nextIcpId, setup.icps)
-    }
-    const brief = {
-      ...(article.brief ?? {}),
-      ...(cleaned ?? {}),
-      approvedAt,
-      approvedBy: actorOf(user),
-    }
-    const approved = await payload.update({
-      collection: 'articles',
-      id: articleId,
-      data: {
-        status: 'researched',
-        brief,
-        ...(nextIcpId !== previousIcpId ? { icp: nextIcpId } : {}),
-      },
-      user,
-      overrideAccess: false,
-      context: {
-        articleAudit: {
-          actor: actorOf(user),
-          actorType: 'user' as const,
-          event: 'brief_approved',
-          summary: 'Brief approved; writing queued',
-          details: { sections: brief.sections?.length ?? 0, hasNotes: Boolean(brief.notes) },
+    const { runId } = await withPayloadTransaction(payload, user, async (tx) => {
+      const article = await readLockedBrief(tx, articleId, readiness.mode, options?.loadedUpdatedAt)
+      if (!article.template) throw new Error('Assign a template before approving the brief.')
+      const data = edits ? applyEdits(article, edits, icps).data : { brief: article.brief }
+      const brief = {
+        ...data.brief,
+        approvedAt: new Date().toISOString(),
+        approvedBy: actorOf(user),
+      }
+      const approved = await payload.update({
+        collection: 'articles',
+        id: articleId,
+        data: { ...data, status: 'researched', brief },
+        req: tx.req,
+        depth: 0,
+        user,
+        overrideAccess: false,
+        context: {
+          articleAudit: {
+            actor: actorOf(user),
+            actorType: 'user' as const,
+            event: 'brief_approved',
+            summary: 'Brief approved and writing queued',
+            details: {
+              sections: data.brief?.sections?.length ?? 0,
+              hasNotes: Boolean(data.brief?.notes),
+            },
+          },
         },
-      },
+      })
+      return queueRunForArticles(payload, user, [approved], readiness, tx)
     })
 
-    // The approved document, not the one read a moment ago: `queueRunForArticles`
-    // refuses a status no stage picks up, and `brief_review` is one of those.
-    const { runId } = await queueRunForArticles(payload, user, [approved], readiness)
-
-    // `queueRunForArticles` already revalidated the board and the dashboard's
-    // run banner; this is the article's own page.
     revalidate(articleId)
-    return { ok: true, message: 'Brief approved. Writing has started.', runId }
+    revalidatePath('/admin')
+    return { ok: true, message: 'Brief approved. Writing is queued.', runId }
   } catch (e) {
     if (e instanceof ArticleInActiveRunError) {
-      // The status change already happened, but the run that carried the
-      // research still lists this piece, so no new run could be queued for it.
-      revalidate(articleId)
       return {
-        ok: true,
-        message:
-          'Brief approved. The research run has not finished yet — run the next stage once it has.',
-      }
-    }
-    if (e instanceof ActivePipelineRunError) {
-      // The status change already happened, so the next run picks it up.
-      revalidate(articleId)
-      return {
-        ok: true,
-        message: 'Brief approved. Writing will start when the current run finishes.',
+        ok: false,
+        error: 'Research is still finishing. Approve the brief again when the run finishes.',
       }
     }
     return { ok: false, error: errorMessage(e, 'Could not approve the brief.') }
@@ -315,7 +307,8 @@ export async function revisitBriefAction(articleId: number): Promise<BriefAction
     if (await activeRunIdForArticles(payload, user, [articleId])) {
       return {
         ok: false,
-        error: 'This article is in an active run. Wait for the run to finish before revisiting its brief.',
+        error:
+          'This article is in an active run. Wait for the run to finish before revisiting its brief.',
       }
     }
     await payload.update({

@@ -21,7 +21,6 @@ const article = (overrides: Partial<ReportArticle> & { id: number }): ReportArti
   keyword: `topic ${overrides.id}`,
   status: 'needs_revision',
   templateName: null,
-  totalCostUsd: null,
   qaResults: undefined,
   informationGain: undefined,
   ...overrides,
@@ -70,7 +69,9 @@ it('counts a not-trait breach as a qualitative failure, as QA does', () => {
         factCheck: passing,
         qualitativeReview: {
           passed: true,
-          notTraitViolations: [{ trait: 'Not salesy', excerpt: 'Buy now!', explanation: 'Hard sell' }],
+          notTraitViolations: [
+            { trait: 'Not salesy', excerpt: 'Buy now!', explanation: 'Hard sell' },
+          ],
         },
         evidenceCheck: passing,
       },
@@ -78,7 +79,12 @@ it('counts a not-trait breach as a qualitative failure, as QA does', () => {
     article({
       id: 2,
       status: 'qa_passed',
-      qaResults: { structural: passing, factCheck: passing, qualitativeReview: passing, evidenceCheck: passing },
+      qaResults: {
+        structural: passing,
+        factCheck: passing,
+        qualitativeReview: passing,
+        evidenceCheck: passing,
+      },
     }),
   ])
   expect(summary.qu).toEqual({ t: 2, p: 1 })
@@ -119,10 +125,10 @@ it('still names a check that failed without leaving a note', () => {
   expect(failure.details).toEqual([])
 })
 
-it('leaves archived pieces out of the waiting lists but keeps their spend', () => {
+it('leaves archived pieces out of the waiting lists but keeps the status totals', () => {
   const summary = summarizeReportArticles([
-    article({ id: 1, status: 'needs_revision', archived: true, totalCostUsd: 3 }),
-    article({ id: 2, status: 'needs_revision', archived: false, totalCostUsd: 1 }),
+    article({ id: 1, status: 'needs_revision', archived: true }),
+    article({ id: 2, status: 'needs_revision', archived: false }),
     article({ id: 3, status: 'blocked', archived: true }),
     article({ id: 4, status: 'needs_review', archived: null }),
     article({ id: 5, status: 'qa_passed', archived: true }),
@@ -134,7 +140,8 @@ it('leaves archived pieces out of the waiting lists but keeps their spend', () =
   // Spend and the status mix describe everything that was ever made.
   expect(summary.articleCount).toBe(6)
   expect(summary.byStatus.needs_revision).toBe(2)
-  expect(summary.waste).toBe(4)
+  expect(summary.failureCount).toBe(summary.failures.length)
+  expect(summary.reviewCount).toBe(summary.igReviewQueue.length)
 })
 
 it('has a label for every stage a cost-log row can carry', () => {
@@ -162,6 +169,20 @@ it('renders the evidence pass rate, readable failures and labelled stages', () =
   render(
     React.createElement(ReportsPanel, {
       summary,
+      health: [],
+      paging: { failurePage: 1, reviewPage: 1, size: 8 },
+      economics: {
+        publishedCount: 0,
+        publishedSpend: 0,
+        unpublishedSpend: 1,
+        archivedSpend: 0,
+        allTimeSpend: 1,
+        workspaceSpend: 0,
+        simulatedPublished: 0,
+        simulatedUnpublished: 0,
+        mockCalls: 0,
+        simulatedUsd: 0,
+      },
       costs: {
         period: 'all',
         periodStart: null,

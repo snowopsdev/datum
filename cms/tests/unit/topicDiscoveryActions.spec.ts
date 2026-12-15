@@ -46,7 +46,6 @@ vi.mock('@/lib/loadWorkspaceReadiness', () => ({
     readiness,
     templates: [],
     icps: [{ id: 11, name: 'Marketing lead', primary: true, audienceLine: 'A marketing lead.' }, {id:12,name:'Café owners',primary:false,audienceLine:'Café owners.'}],
-    latestRun: null,
   })),
 }))
 
@@ -129,4 +128,19 @@ it('gives a promoted primary its own audience when the first pick was taken mean
   const data = (createMock.mock.calls[0]?.[0] as { data: { keyword: string; icp: number } }).data
   expect(data.keyword).toBe('second pick')
   expect(data.icp).toBe(12)
+})
+
+it('returns the saved article for a retry if the research job cannot be queued', async () => {
+  createRunMock.mockRejectedValueOnce(new Error('Queue unavailable'))
+  expect(await createTopicsAction({ keywords: ['espresso descaling'], templateId: 3 })).toMatchObject({
+    ok: true, articleId: 42, researchQueued: false, researchBlockedReason: 'Queue unavailable',
+  })
+  expect(createMock).toHaveBeenCalledTimes(1)
+})
+
+it('deduplicates case variants while keeping the primary spelling', async () => {
+  await createTopicsAction({ keywords: ['Espresso', ' espresso ', 'Grinder'], templateId: 3 })
+  expect(createMock).toHaveBeenCalledWith(expect.objectContaining({
+    data: expect.objectContaining({ keyword: 'Espresso', secondaryKeywords: [{ keyword: 'Grinder' }] }),
+  }))
 })

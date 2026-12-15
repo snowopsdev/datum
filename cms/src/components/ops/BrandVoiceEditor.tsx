@@ -2,7 +2,7 @@
 
 import { toast } from '@payloadcms/ui'
 import { useRouter } from 'next/navigation'
-import React, { useEffect, useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 
 import {
   type BrandVoiceContent,
@@ -346,6 +346,7 @@ export function BrandVoiceEditor({
    */
   const persist = async (
     answeredThrough: number,
+    openedAt: string | null,
   ): Promise<{ id: number; version: string; saved: BrandVoiceContent }> => {
     const onboardingStep = Math.max(record?.onboardingStep ?? 0, answeredThrough)
     if (workingId == null) {
@@ -360,7 +361,12 @@ export function BrandVoiceEditor({
       return { id, version: updatedAt, saved }
     }
     const { updatedAt, saved } = unwrap(
-      await saveBrandVoiceDraftAction(workingId, { ...content, onboardingStep }, suggestion?.id),
+      await saveBrandVoiceDraftAction(
+        workingId,
+        { ...content, onboardingStep },
+        openedAt,
+        suggestion?.id,
+      ),
     )
     return { id: workingId, version: updatedAt, saved }
   }
@@ -394,11 +400,11 @@ export function BrandVoiceEditor({
       bannedWords: 'the banned words',
       samples: 'the writing samples',
     },
-    save: async () => {
+    save: async (_, openedAt) => {
       setError(null)
       setMessage(null)
       try {
-        const { id, version, saved } = await persist(answeredThrough)
+        const { id, version, saved } = await persist(answeredThrough, openedAt)
         // What was stored, not what was typed: the fields show it too.
         setContent(saved)
         toast.success(`Saved ${saved.name}.`)
@@ -477,7 +483,7 @@ export function BrandVoiceEditor({
 
   const activate = () =>
     run(async () => {
-      const { id, version, saved } = await persist(STEP_COUNT)
+      const { id, version, saved } = await persist(STEP_COUNT, guard.version)
       // Saved whether or not the gate then accepts the activation.
       setContent(saved)
       guard.markSaved(saved, { key: `brand-voice:${id}`, version })
@@ -532,10 +538,10 @@ export function BrandVoiceEditor({
         <p className="datum-ops__lede">{LEDE} Start by telling us who you are.</p>
         {error ? <p className="datum-ops__error">{error}</p> : null}
         <EntryCards
-                  onStart={() => guard.guardLeave(startOnboarding)}
-                  onUpload={(file) => guard.guardLeave(() => uploadGuide(file))}
-                  disabled={pending}
-                />
+          onStart={() => guard.guardLeave(startOnboarding)}
+          onUpload={(file) => guard.guardLeave(() => uploadGuide(file))}
+          disabled={pending}
+        />
       </div>
     )
   }

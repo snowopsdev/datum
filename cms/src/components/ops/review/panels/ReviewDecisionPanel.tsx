@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 
 import { unwrap } from '../../actionResult'
 import { overrideReviewAction } from '../../actions'

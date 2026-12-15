@@ -1,7 +1,5 @@
 'use client'
 
-import React from 'react'
-
 import { CONTENT_STAGES, STAGE_LABEL, type StageInfo } from './articleStatus'
 import './ops.css'
 

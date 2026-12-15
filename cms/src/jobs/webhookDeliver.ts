@@ -1,3 +1,4 @@
+import { trackTask } from '../lib/queueActivity'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
 import type { TaskConfig } from 'payload'
@@ -84,6 +85,7 @@ function deliveryErrorMessage(error: Error): string {
 
 export const WebhookDeliverTask: TaskConfig<WebhookDeliverTask> = {
   slug: 'webhook-deliver',
+  ...trackTask('webhooks', 'webhook-deliver'),
   label: 'Webhook delivery',
   retries: DELIVERY_RETRIES,
   inputSchema: [

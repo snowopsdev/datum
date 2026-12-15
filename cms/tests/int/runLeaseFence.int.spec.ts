@@ -9,6 +9,8 @@ import type { Stage } from '../../../pipeline/src/stages'
 const fake = vi.hoisted(() => ({ stages: [] as Stage[], ahrefs: {} as unknown }))
 
 vi.mock('../../../pipeline/src/runContext', () => ({
+  verifyRunModels:vi.fn(),
+  prepareExecution:vi.fn().mockResolvedValue({mode:'mock'}),
   loadStageInputs: vi.fn().mockResolvedValue({
     tenant: { profile: { targetDomain: 'example.com' }, icps: [{ id: 1, primary: true }] },
     brandVoice: { name: 'Test voice' },

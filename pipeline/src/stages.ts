@@ -1,3 +1,4 @@
+import { checkStageMode } from '../../cms/src/lib/runMode'
 import type { Payload, PayloadRequest, Where } from 'payload'
 
 import type { Article, Template } from '../../cms/src/payload-types'
@@ -25,6 +26,8 @@ export interface StageContext {
   ahrefs: AhrefsClient
   styleGuide: StyleGuide
   /** Model per LLM stage for this run (admin Models global → env → default). */
+  templates?: ReadonlyMap<number, Template>
+  templateByArticle?: ReadonlyMap<number, number | null>
   models: StageModels
   /** The tenant's active brand voice; null when none has been activated. */
   brandVoice: BrandVoiceContent | null
@@ -142,6 +145,8 @@ export async function runPipeline(
   ctx: StageContext,
   options: RunPipelineOptions = {},
 ): Promise<RunPipelineResult> {
+  if (options.articleIds?.length === 0)
+    return { articleIds: [], finalStatuses: {}, stages: [], failed: 0, failures: [] }
   const processed = new Set<number>()
   const finalStatusByArticle = new Map<number, ArticleStatus>()
   const stageSummaries: StageRunSummary[] = []
@@ -172,7 +177,7 @@ export async function runPipeline(
       collection: 'articles',
       where: { and },
       pagination: false,
-      depth: 1,
+      depth: ctx.templates ? 0 : 1,
       sort: 'createdAt',
     })
     console.log(`[${stage.name}] ${docs.length} article(s) at status "${stage.entryStatus}"`)
@@ -187,7 +192,29 @@ export async function runPipeline(
       // and a scheduled run's alerting sees stuck articles.
       signal?.throwIfAborted()
       try {
-        const outcome = await stage.run(article, stageCtx)
+        checkStageMode(article.pipelineMode, ctx.mode, stage.name)
+        if (
+          article.pipelineMode === 'mock' &&
+          ctx.mode === 'live' &&
+          (article.body || article.research?.snapshot || article.brief?.approvedAt)
+        ) {
+          throw new Error(
+            'Restart the sample from the article review page before running live research.',
+          )
+        }
+        const templateId =
+          typeof article.template === 'object' ? article.template?.id : article.template
+        const pinned = templateId ? ctx.templates?.get(templateId) : undefined
+        const assignments = ctx.templateByArticle
+        if (
+          (ctx.templates && !pinned) ||
+          (assignments?.has(article.id) && assignments.get(article.id) !== templateId)
+        )
+          throw new Error('Template assignment changed after this run started. Start a new run.')
+        const outcome = await stage.run(
+          pinned ? { ...article, template: pinned } : article,
+          stageCtx,
+        )
         const warnings = outcome.warnings ?? []
         signal?.throwIfAborted()
         const write = async (req?: PayloadRequest) => {
@@ -198,6 +225,7 @@ export async function runPipeline(
             ...(req ? { req } : {}),
             data: { ...outcome.data, status: outcome.status },
             context: {
+              pipelineMode: ctx.mode,
               articleAudit: {
                 actor: 'pipeline',
                 actorType: 'pipeline',

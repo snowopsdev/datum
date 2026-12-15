@@ -90,6 +90,14 @@ test('ten full SERP pages cannot crowd our own articles out of facet clustering'
   assert.equal(sent.length, FACET_CLAIM_CAP)
   assert.equal(sent.filter((claim) => claim.docId === 'internal:10').length, 3)
 
+  const cacheLookups = finds.filter((call) => call.collection === 'corpus-snapshots')
+  assert.ok(
+    cacheLookups.length >= 2,
+    'both the SERP and the internal article must check their cache',
+  )
+  for (const { where } of cacheLookups)
+    assert.match(JSON.stringify(where), /"mode":\{"equals":"mock"\}/)
+
   // A withdrawn article is not part of what the site says any more.
   const published = finds.find((call) => call.collection === 'articles')
   assert.deepEqual(
