@@ -115,7 +115,10 @@ function ctxWith(llm: LlmClient): StageContext {
 
 test('when the body has an FAQ section, both reviewers are told the FAQ entries mirror it on purpose', async () => {
   const { llm, prompts } = capturingLlm()
-  await qaStage.run(article('## Steps\nDo the thing.\n## FAQ\nDoes it cost? Sometimes.'), ctxWith(llm))
+  await qaStage.run(
+    article('## Steps\nDo the thing.\n## FAQ\nDoes it cost? Sometimes.'),
+    ctxWith(llm),
+  )
 
   for (const stage of ['factCheck', 'qualitativeReview']) {
     const prompt = prompts[stage]
@@ -130,7 +133,10 @@ test('when the body has no FAQ section, the entries are labelled as structured d
   const { llm, prompts } = capturingLlm()
   await qaStage.run(article('## Steps\nDo the thing.'), ctxWith(llm))
 
-  assert.match(prompts.qualitativeReview, /structured data for search engines, not part of the body/)
+  assert.match(
+    prompts.qualitativeReview,
+    /structured data for search engines, not part of the body/,
+  )
   assert.doesNotMatch(prompts.qualitativeReview, /intentionally mirror/)
 })
 
@@ -159,7 +165,9 @@ const AUDIENCE = {
   primary: true,
   who: 'Owners of one or two independent cafés',
   notOurUser: ['Wholesale equipment distributors'],
-  pains: [{ statement: 'Staff pull inconsistent shots', evidence: [], confidence: 'inference' as const }],
+  pains: [
+    { statement: 'Staff pull inconsistent shots', evidence: [], confidence: 'inference' as const },
+  ],
 }
 
 const ctxWithAudience = (llm: LlmClient): StageContext => ({
@@ -245,7 +253,10 @@ const ctxWithBank = (llm: LlmClient): StageContext => ({
   ...ctxWith(llm),
   tenant: {
     ...emptyTenantContext('2026-09-02'),
-    profile: resolveWorkspaceProfile({ companyName: 'Datum', targetDomain: 'datum.example.com' }, {}),
+    profile: resolveWorkspaceProfile(
+      { companyName: 'Datum', targetDomain: 'datum.example.com' },
+      {},
+    ),
     evidenceBank: EVIDENCE_BANK_FIXTURE,
   },
 })
@@ -403,7 +414,13 @@ test('an unbacked claim is recorded but does not fail the article', async () => 
         return {
           json: {
             claims: [
-              { excerpt: 'We serve 312 teams.', kind: 'first_party', status: 'unbacked', ref: null, note: 'no entry' },
+              {
+                excerpt: 'We serve 312 teams.',
+                kind: 'first_party',
+                status: 'unbacked',
+                ref: null,
+                note: 'no entry',
+              },
             ],
             notes: '',
           },
@@ -467,7 +484,10 @@ const BRIEF = {
 
 test('the qualitative reviewer is given the approved brief and told the editor wins conflicts', async () => {
   const { llm, prompts, systems } = capturingLlm()
-  await qaStage.run({ ...article('## Steps\nDo the thing.'), brief: BRIEF } as Article, ctxWith(llm))
+  await qaStage.run(
+    { ...article('## Steps\nDo the thing.'), brief: BRIEF } as Article,
+    ctxWith(llm),
+  )
 
   assert.match(prompts.qualitativeReview, /# Brief \(approved by the editor\)/)
   assert.match(prompts.qualitativeReview, /Audience: Students with one laptop/)
@@ -497,14 +517,31 @@ test('the qualitative reviewer enforces the same company-mentions rule the write
     },
   }
   const draft = article('## Steps\nDo the thing.')
-  await qaStage.run({ ...draft, template: { ...template, companyMentions: 'none' } } as Article, ctx)
+  await qaStage.run(
+    { ...draft, template: { ...template, companyMentions: 'none' } } as Article,
+    ctx,
+  )
 
   assert.match(prompts.qualitativeReview, /# Company mentions\nDo not name Acme Analytics/)
-  assert.match(systems.qualitativeReview, /names or pitches the company more than the rule allows fails/)
+  assert.match(
+    systems.qualitativeReview,
+    /names or pitches the company more than the rule allows fails/,
+  )
 })
 
 test('a template that features the company fails a draft on an unbacked claim about it', async () => {
-  const unbacked = { claims: [{ excerpt: 'Acme Analytics is the fastest tool.', kind: 'first_party', status: 'unbacked', ref: null, note: '' }], notes: '' }
+  const unbacked = {
+    claims: [
+      {
+        excerpt: 'Acme Analytics is the fastest tool.',
+        kind: 'first_party',
+        status: 'unbacked',
+        ref: null,
+        note: '',
+      },
+    ],
+    notes: '',
+  }
   const llm: LlmClient = {
     async completeJSON(stage: LlmStage) {
       return {
@@ -517,14 +554,30 @@ test('a template that features the company fails a draft on an unbacked claim ab
   }
   const ctx: StageContext = {
     ...ctxWith(llm),
-    tenant: { ...emptyTenantContext(), profile: resolveWorkspaceProfile({ companyName: 'Acme Analytics' }, {}) },
+    tenant: {
+      ...emptyTenantContext(),
+      profile: resolveWorkspaceProfile({ companyName: 'Acme Analytics' }, {}),
+    },
   }
   const draft = article('## Steps\nDo the thing.\n## FAQ\nDoes it cost? Sometimes.')
-  const featured = await qaStage.run({ ...draft, template: { ...template, companyMentions: 'feature' } } as Article, ctx)
+  const featured = await qaStage.run(
+    { ...draft, template: { ...template, companyMentions: 'feature' } } as Article,
+    ctx,
+  )
   assert.equal(featured.status, 'needs_revision')
-  assert.match(String(featured.data.qaResults?.evidenceCheck?.notes), /Remove or replace: Acme Analytics is the fastest tool\. \(unbacked/)
-  const mentioned = await qaStage.run({ ...draft, template: { ...template, companyMentions: 'mention' } } as Article, ctx)
-  assert.equal(mentioned.data.qaResults?.evidenceCheck?.passed, true, 'outside feature, unbacked only flags')
+  assert.match(
+    String(featured.data.qaResults?.evidenceCheck?.notes),
+    /Remove or replace: Acme Analytics is the fastest tool\. \(unbacked/,
+  )
+  const mentioned = await qaStage.run(
+    { ...draft, template: { ...template, companyMentions: 'mention' } } as Article,
+    ctx,
+  )
+  assert.equal(
+    mentioned.data.qaResults?.evidenceCheck?.passed,
+    true,
+    'outside feature, unbacked only flags',
+  )
 })
 
 test('a ref cited twice is one finding, and a lower-case rejected ref still gets its replacement', async () => {
@@ -576,4 +629,20 @@ test('a ref cited twice is one finding, and a lower-case rejected ref still gets
     ['E9'],
   )
   assert.equal(claims.find((claim) => claim.status === 'rejected')?.replacement, 'E1')
+})
+
+test('empty or unreadable drafts return for revision without buying reviews, repaired drafts run all three', async () => {
+  const { llm, prompts } = capturingLlm()
+  for (const body of [
+    null,
+    article('   ').body,
+    { root: { children: [] } } as unknown as Article['body'],
+  ]) {
+    const result = await qaStage.run({ ...article('text'), body }, ctxWith(llm))
+    assert.equal(result.status, 'needs_revision')
+    assert.match(JSON.stringify(result.data.qaResults), /EMPTY_BODY/)
+    assert.deepEqual(prompts, {})
+  }
+  await qaStage.run(article('Recovered article text'), ctxWith(llm))
+  assert.deepEqual(Object.keys(prompts).sort(), ['evidenceCheck', 'factCheck', 'qualitativeReview'])
 })

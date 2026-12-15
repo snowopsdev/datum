@@ -2,7 +2,7 @@
 
 import { toast } from '@payloadcms/ui'
 import Link from 'next/link'
-import React, { useState, useTransition } from 'react'
+import { useState, useTransition } from 'react'
 
 import {
   type PositioningContent,

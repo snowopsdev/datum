@@ -56,7 +56,6 @@ const readySetup = (overrides: Record<string, unknown> = {}) =>
     readiness: readyReadiness(overrides),
     templates: [{ id: 3, name: 'Guide' }],
     icps: [],
-    latestRun: null,
   }) as never
 
 const { ActivePipelineRunError } = await import('@/lib/createPipelineRun')
@@ -113,9 +112,22 @@ describe('runSelectedArticlesAction', () => {
     expect(findMock).toHaveBeenCalledWith(
       expect.objectContaining({
         collection: 'articles',
-        select: { status: true, archived: true, template: true },
+        select: { status: true, archived: true, template: true, pipelineMode: true },
       }),
     )
+  })
+
+  it('rejects the whole selection if a sample would enter live QA', async () => {
+    loadWorkspaceSetupMock.mockResolvedValueOnce(readySetup({ mode: 'live' }))
+    findMock.mockResolvedValueOnce({
+      docs: [
+        { id: 1, status: 'topic_selected', template: 3 },
+        { id: 2, status: 'drafted', template: 3, pipelineMode: 'mock' },
+      ],
+    } as never)
+    const result = await runSelectedArticlesAction({ articleIds: [1, 2], confirmLiveCost: true })
+    expect(result.ok).toBe(false)
+    expect(createPipelineRunMock).not.toHaveBeenCalled()
   })
 
   it('tells a signed-out caller to sign in, in the content list’s words', async () => {

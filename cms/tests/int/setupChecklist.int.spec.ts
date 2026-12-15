@@ -138,7 +138,7 @@ describe('loadSetupChecklistData', () => {
     })
     expect(readiness.governance.ready).toBe(true)
     expect(readiness.content.ready).toBe(false)
-    stub.setup = { readiness, templates: [], modelsConfigured: false, icps: [], latestRun: null }
+    stub.setup = { readiness, templates: [], modelsConfigured: false, icps: [], activeVoiceName: null, sitePagesFetchedAt: null }
 
     const data = await loadSetupChecklistData(payload)
 
@@ -167,7 +167,7 @@ describe('loadSetupChecklistData', () => {
       positioning: { content: null, updatedAt: null },
       evidenceBank: { content: null, updatedAt: null, asOf: '2026-01-01' },
     })
-    stub.setup = { readiness, templates: [], modelsConfigured: false, icps: [], latestRun: null }
+    stub.setup = { readiness, templates: [], modelsConfigured: false, icps: [], activeVoiceName: null, sitePagesFetchedAt: null }
 
     const data = await loadSetupChecklistData(payload)
 

@@ -2,7 +2,6 @@ import config from '@payload-config'
 import { getPayload } from 'payload'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import React from 'react'
 
 import { EditorBar } from '@/components/public/EditorBar'
 import { buildArticleJsonLd, serializeJsonLd } from '@/lib/articleJsonLd'

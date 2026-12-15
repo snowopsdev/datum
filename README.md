@@ -10,7 +10,7 @@ Datum is an SEO content pipeline built on [Payload CMS](https://payloadcms.com/)
 
 Datum makes its editorial rules visible and editable. Editors set template rules in Payload. Maintainers keep shared rules in [`docs/style-guide.md`](docs/style-guide.md). The generator and QA checks read both.
 
-Before an editor can approve a draft, Datum checks its structure and readability without an LLM. Three model calls follow: one fact-checks claims against the open web, one reviews the writing against the template, the style guide and your brand voice, and one checks every claim the draft makes about you against an evidence bank you control. Datum records tokens and cost for responses that parse successfully. Responses that fail JSON parsing are not yet recorded.
+Before an editor can approve a draft, Datum checks its structure and readability without an LLM. Three model calls follow: one fact-checks claims against the open web, one reviews the writing against the template, the style guide and your brand voice, and one checks every claim the draft makes about you against an evidence bank you control. An empty or unreadable draft returns for revision before any model call. Datum logs token counts and estimated charges for successful calls and for malformed replies that carry billable usage. Mock estimates are shown separately.
 
 Everything runs in your Payload and Postgres setup under the MIT license. If a rule is wrong, edit it. If a draft fails, the QA results say which check rejected it.
 
@@ -34,7 +34,7 @@ External SEO data is isolated behind the `AhrefsClient` contract, which has thre
 
 ![What a pipeline run reads and writes: the workspace assets it resolves when it starts, the stages that share them, and the records it leaves behind](docs/diagrams/run-inputs-and-records.svg)
 
-A run resolves your workspace's own facts once, before the first stage, so activating an audience halfway through a batch cannot change what the second article was written against. Templates are the exception: each stage re-reads the one attached to the article it is working on. Three of these gate the run — without an active brand voice, a target domain and at least one active audience it refuses to start. As it goes it writes append-only rows for model costs, stage audits and information-gain scores, a corpus snapshot it may re-cluster later, and a review-queue row for every domain it cited that nobody has rated yet, updated in place when the same domain turns up again. The editable [diagram source](docs/diagrams/run-inputs-and-records.html) lives beside the SVG.
+A run resolves your workspace's own facts once, before the first stage, so activating an audience halfway through a batch cannot change what the second article was written against. The worker pins the templates used by that batch and records the effective inputs separately from the settings requested at queue time. A live job stops before a provider call if its model selection has changed. Three of these gate the run — without an active brand voice, a target domain and at least one active audience it refuses to start. As it goes it writes append-only rows for model costs, stage audits and information-gain scores, a corpus snapshot it may re-cluster later, and a review-queue row for every domain it cited that nobody has rated yet, updated in place when the same domain turns up again. The editable [diagram source](docs/diagrams/run-inputs-and-records.html) lives beside the SVG.
 
 ## Article status flow
 
@@ -91,6 +91,12 @@ The seed creates this account for local development. Change its password before 
 
 - Email: `admin@datum.local`
 - Password: value of `SEED_ADMIN_PASSWORD`, or `datum-dev-password` if unset
+
+### Run scope and upgrades
+
+`npm run pipeline:run` processes every eligible article present when the run starts. Use **Run selected** in Content for a subset. Only `npm run pipeline:fetch -- --template How-To --count 1` accepts those discovery options. Unknown or repeated flags stop the command before a run is registered.
+
+On an existing installation, apply the [database upgrade and keyword checks](docs/operations.md#database-upgrade) before starting the new web and worker processes.
 
 ### Pipeline mock mode
 

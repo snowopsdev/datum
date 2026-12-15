@@ -1,4 +1,4 @@
-import { buildStageContext, loadStageInputs } from './runContext'
+import { buildStageContext, loadStageInputs, prepareExecution } from './runContext'
 import { randomUUID } from 'node:crypto'
 
 import type { Payload } from 'payload'
@@ -32,7 +32,7 @@ interface CliArgs {
 
 function usage(): never {
   console.error(
-    'Usage: pipeline <fetch|run|report> [--count N] [--template NAME_OR_ID] [--period week|month]\n' +
+    'Usage: pipeline <fetch|run|report>\n' +
       '  fetch --template NAME_OR_ID --count N  create up to N templated topics (1-5, default 5)\n' +
       '  run                       advance all articles with a template through research -> generate -> qa -> informationGain\n' +
       '                            (refused until setup is finished, or while another run is active)\n' +
@@ -47,22 +47,24 @@ function parseArgs(argv: string[]): CliArgs {
   let count = 5
   let period: ReportPeriod = 'week'
   let template: string | undefined
+  const seen = new Set<string>()
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i]
-    if (arg === '--count') {
-      const value = Number.parseInt(rest[i + 1] ?? '', 10)
-      // `fetchTopics` caps a batch at 5; refuse a larger ask instead of quietly shrinking it.
-      if (Number.isNaN(value) || value < 1 || value > 5) usage()
-      count = value
+    if (seen.has(arg)) usage()
+    seen.add(arg)
+    if (command === 'fetch' && arg === '--count') {
+      const value = rest[i + 1] ?? ''
+      if (!/^[1-5]$/.test(value)) usage()
+      count = Number(value)
       i += 1
-    } else if (arg === '--period') {
+    } else if (command === 'report' && arg === '--period') {
       const value = rest[i + 1]
       if (value !== 'week' && value !== 'month') usage()
       period = value
       i += 1
-    } else if (arg === '--template') {
+    } else if (command === 'fetch' && arg === '--template') {
       template = rest[i + 1]?.trim()
-      if (!template) usage()
+      if (!template || template.startsWith('--')) usage()
       i += 1
     } else {
       usage()
@@ -119,11 +121,7 @@ async function waitingArticleIds(payload: Payload): Promise<number[]> {
  * `cli` row on `pipeline-runs` under the same lock, with a heartbeat, so the
  * CLI cannot overlap the content worker or another CLI on the same articles.
  */
-async function runCommand(
-  payload: Payload,
-  runId: string,
-  mode: 'mock' | 'live',
-): Promise<number> {
+async function runCommand(payload: Payload, runId: string, mode: 'mock' | 'live'): Promise<number> {
   const { readiness } = await loadWorkspaceSetup(payload)
   const refusal = runReadinessRefusal(readiness)
   if (refusal) {
@@ -140,6 +138,7 @@ async function runCommand(
   // this run holds them. Only these are advanced: a piece created mid-run
   // waits for the next run rather than being touched unlisted.
   const articleIds = await waitingArticleIds(payload)
+  console.log(`[pipeline] Workspace-wide ${mode} run: ${articleIds.length} eligible article(s).`)
   let runRow: PipelineRun
   try {
     runRow = await createCliRun(payload, {
@@ -177,16 +176,14 @@ async function runCommand(
   process.once('SIGTERM', interrupt)
 
   try {
-    // `runPipeline` treats an empty id list as "no restriction", so a run with
-    // nothing waiting must not reach it.
-    const summary: RunPipelineResult =
-      articleIds.length === 0
-        ? { articleIds: [], finalStatuses: {}, stages: [], failed: 0, failures: [] }
-        : await runPipeline(ctx, {
-            articleIds,
-            signal: heartbeat.signal,
-            commitArticle: heartbeat.commit,
-          })
+    const executionSnapshot = await prepareExecution(ctx, articleIds)
+    if (!(await updateRunIfStatus(payload, runRow.id, 'running', { executionSnapshot })))
+      throw new RunLeaseLostError(runId)
+    const summary: RunPipelineResult = await runPipeline(ctx, {
+      articleIds,
+      signal: heartbeat.signal,
+      commitArticle: heartbeat.commit,
+    })
     if (!(await updateRunIfStatus(payload, runRow.id, 'running', settledRunData(summary)))) {
       throw new RunLeaseLostError(runId)
     }

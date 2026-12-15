@@ -3,7 +3,7 @@
 import { toast } from '@payloadcms/ui'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useState, useTransition } from 'react'
+import { useState, useTransition } from 'react'
 
 import {
   CLEARED_SURFACES,

@@ -36,11 +36,7 @@ const updateMock = vi.fn(
     ({ id: args?.id ?? 1, template: 3, ...args?.data }) as never,
 )
 
-// The workspace checklist and the run creator are the two things the queue step
-// added to these actions. Both are mocked: the checklist reads eight collections
-// and globals, and `createPipelineRun` opens a Postgres transaction and takes an
-// advisory lock. `ActivePipelineRunError` is kept real (importOriginal) because
-// `actions.ts` branches on `instanceof`.
+// Keep the database-backed readiness and queue calls outside these unit tests.
 const { createPipelineRunMock, loadWorkspaceSetupMock, readAuditDetailsMock, revalidatePathMock } =
   vi.hoisted(() => ({
     createPipelineRunMock: vi.fn(),
@@ -56,10 +52,7 @@ vi.mock('@/lib/loadWorkspaceReadiness', () => ({
   loadActiveAudienceOptions: vi.fn(async () => []),
 }))
 vi.mock('@/lib/readAuditDetails', () => ({ readAuditDetails: readAuditDetailsMock }))
-vi.mock('@/lib/createPipelineRun', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/createPipelineRun')>()
-  return { ...actual, createPipelineRun: createPipelineRunMock }
-})
+vi.mock('@/lib/createPipelineRun', () => ({ createPipelineRun: createPipelineRunMock }))
 vi.mock('payload', async (importOriginal) => {
   const actual = await importOriginal<typeof import('payload')>()
   return {
@@ -85,13 +78,11 @@ const readySetup = (overrides: Record<string, unknown> = {}) =>
     },
     templates: [{ id: 3, name: 'Guide' }],
     icps: [],
-    latestRun: null,
   }) as never
 
 loadWorkspaceSetupMock.mockResolvedValue(readySetup())
 createPipelineRunMock.mockResolvedValue(undefined)
 
-const { ActivePipelineRunError } = await import('@/lib/createPipelineRun')
 const {
   approveArticleAction,
   archiveArticleAction,
@@ -614,7 +605,7 @@ describe('resetToDraftedAction and regenerateArticleAction queue the run themsel
   })
 
   it('regenerateArticleAction reports when a run is already active', async () => {
-    createPipelineRunMock.mockRejectedValueOnce(new ActivePipelineRunError('run-42'))
+    createPipelineRunMock.mockRejectedValueOnce(new Error('Run run-42 is already in progress.'))
     const result = await regenerateArticleAction(1, 'tighten it')
     expect(result).toEqual({
       ok: true,
@@ -623,8 +614,16 @@ describe('resetToDraftedAction and regenerateArticleAction queue the run themsel
     })
   })
 
+  it('reports the saved draft if checking readiness fails after the update', async () => {
+    loadWorkspaceSetupMock.mockRejectedValueOnce(new Error('Setup unavailable'))
+    const result = await resetToDraftedAction(1, 'fixed the intro')
+    expect(result).toEqual({ ok: true, queued: false, reason: 'Setup unavailable' })
+    expect(updateMock).toHaveBeenCalledOnce()
+    expect(createPipelineRunMock).not.toHaveBeenCalled()
+  })
+
   it('still performs the update when the run cannot be queued', async () => {
-    createPipelineRunMock.mockRejectedValueOnce(new ActivePipelineRunError('run-42'))
+    createPipelineRunMock.mockRejectedValueOnce(new Error('Run run-42 is already in progress.'))
     await resetToDraftedAction(1, 'fixed the intro')
     expect(updateMock).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'drafted' }) }),

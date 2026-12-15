@@ -3,7 +3,6 @@ import { Gutter } from '@payloadcms/ui'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import type { AdminViewServerProps } from 'payload'
-import React from 'react'
 
 import { icpAudienceLine, icpContentOf } from '../../lib/tenant/icp'
 import type { Icp } from '../../payload-types'

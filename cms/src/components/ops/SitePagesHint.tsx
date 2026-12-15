@@ -1,7 +1,6 @@
 'use client'
 
 import Link from 'next/link'
-import React from 'react'
 
 /**
  * "The assistant has nothing of yours to read yet."

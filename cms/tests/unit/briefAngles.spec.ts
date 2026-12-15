@@ -24,7 +24,7 @@ vi.mock('@/components/ops/briefActions', () => ({
 }))
 
 const { BriefEditor } = await import('@/components/ops/BriefEditor')
-const { saveBriefAction } = await import('@/components/ops/briefActions')
+const { approveBriefAction, saveBriefAction } = await import('@/components/ops/briefActions')
 
 afterEach(cleanup)
 
@@ -49,9 +49,10 @@ const angleOptions: BriefAngleOption[] = [
   },
 ]
 
-function editor(angle: string) {
+function editor(angle: string, updatedAt?: string) {
   return React.createElement(BriefEditor, {
     articleId: 1,
+    updatedAt,
     keyword: 'espresso grinder',
     templateName: 'How-To',
     mode: 'mock',
@@ -161,6 +162,22 @@ it('takes the saved brief as stored, so a trimmed angle is not left dirty, and k
       expect(raw && JSON.parse(raw).savedAt).toBe('2030-01-01T00:00:00.000Z')
     },
     { timeout: 2000 },
+  )
+})
+
+it('approves unsaved edits against their original version after a background refresh', async () => {
+  localStorage.clear()
+  const original = '2030-01-01T00:00:00.000Z'
+  const { rerender } = render(editor('Old angle', original))
+  fireEvent.change(screen.getByLabelText(/^Angle/), { target: { value: 'My angle' } })
+  rerender(editor('Another editor’s angle', '2030-01-01T00:01:00.000Z'))
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Approve and write' }))
+  })
+  expect(approveBriefAction).toHaveBeenCalledWith(
+    1,
+    expect.objectContaining({ angle: 'My angle' }),
+    { confirmLiveCost: false, loadedUpdatedAt: original },
   )
 })
 

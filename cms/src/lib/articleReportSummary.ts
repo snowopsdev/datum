@@ -8,14 +8,7 @@ import {
 
 export type ReportArticle = Pick<
   BoardArticle,
-  | 'id'
-  | 'title'
-  | 'keyword'
-  | 'status'
-  | 'templateName'
-  | 'totalCostUsd'
-  | 'qaResults'
-  | 'informationGain'
+  'id' | 'title' | 'keyword' | 'status' | 'templateName' | 'qaResults' | 'informationGain'
 > & {
   /** Archived pieces are out of the waiting and queue lists; their spend still counts. */
   archived?: boolean | null
@@ -28,7 +21,12 @@ const CHECK_OF: Record<QaFailure['check'], keyof typeof CHECK_LABEL> = {
   qualitativeReview: 'qualitative',
   evidenceCheck: 'evidence',
 }
-const CHECK_ORDER: (keyof typeof CHECK_LABEL)[] = ['structural', 'factCheck', 'qualitative', 'evidence']
+const CHECK_ORDER: (keyof typeof CHECK_LABEL)[] = [
+  'structural',
+  'factCheck',
+  'qualitative',
+  'evidence',
+]
 
 /**
  * Which checks failed, and what each said, in the words the review page uses.
@@ -76,77 +74,87 @@ export const IG_DECISION_LABEL: Record<IgDecision, string> = {
   BLOCK: 'Block',
 }
 
-/**
- * Rolls the articles' denormalised `informationGain` summaries up into the
- * decision mix. Deliberately reads only the summary group and never mixes it
- * with `status`: an article whose summary was cleared (reset, sent back,
- * queued for regeneration) has no decision at all, and counting its status as
- * one would report a verdict nobody scored. The review queue is the reverse —
- * it is a *status* question ("who is waiting on a human"), so it comes from
- * `status` alone.
- */
-function informationGainMix(articles: ReportArticle[]) {
-  const counts = Object.fromEntries(IG_DECISIONS.map((d) => [d, 0])) as Record<IgDecision, number>
-  let scored = 0
-  for (const a of articles) {
-    const decision = a.informationGain?.decision
-    if (decision && IG_DECISIONS.includes(decision)) {
-      counts[decision] += 1
-      scored += 1
-    }
-  }
-  return { counts, scored }
+export type ReportGroup = {
+  status: ReportArticle['status']
+  archived: boolean | null
+  decision: IgDecision | null
+  structural: boolean | null
+  fact: boolean | null
+  qualitative: boolean | null
+  evidence: boolean | null
+  n: number
 }
 
-export function summarizeReportArticles(articles: ReportArticle[]) {
-  const byStatus = Object.fromEntries(ARTICLE_STATUSES.map((s) => [s, 0])) as Record<string, number>
-  for (const a of articles) byStatus[a.status] = (byStatus[a.status] ?? 0) + 1
-
-  const withQa = articles.filter((a) => a.qaResults?.structural?.passed != null)
-  const rate = (key: 'structural' | 'factCheck' | 'qualitativeReview' | 'evidenceCheck') => {
-    const rows = articles.filter((a) => {
-      const block = a.qaResults?.[key]
-      return block && typeof block === 'object' && 'passed' in block && block.passed != null
-    })
-    const passed = rows.filter((a) =>
-      key === 'qualitativeReview'
-        ? qualitativePassed(a.qaResults) === true
-        : a.qaResults?.[key]?.passed === true,
-    ).length
-    return { t: rows.length, p: passed }
-  }
-  const st = rate('structural')
-  const fc = rate('factCheck')
-  const qu = rate('qualitativeReview')
-  const ev = rate('evidenceCheck')
-  // Archived pieces are set aside: nobody is waiting on them, so they are not
-  // work to do. They stay in every count and sum below.
-  const live = articles.filter((a) => a.archived !== true)
-  const failures = live.filter((a) => a.status === 'needs_revision')
-  const ig = informationGainMix(articles)
-  const igReviewQueue = live.filter(
-    (a) => a.status === 'needs_review' || a.status === 'blocked',
-  )
-  const igAwaitingScore = live.filter((a) => a.status === 'qa_passed')
-  const published = articles.filter((a) => a.status === 'published')
-  const publishedSpend = published.reduce((s, a) => s + (a.totalCostUsd ?? 0), 0)
-  const allSpend = articles.reduce((s, a) => s + (a.totalCostUsd ?? 0), 0)
-  const waste = Math.max(0, allSpend - publishedSpend)
-
+function asGroup(a: ReportArticle): ReportGroup {
   return {
-    articleCount: articles.length,
+    status: a.status,
+    archived: a.archived ?? null,
+    decision: a.informationGain?.decision ?? null,
+    structural: a.qaResults?.structural?.passed ?? null,
+    fact: a.qaResults?.factCheck?.passed ?? null,
+    qualitative: qualitativePassed(a.qaResults),
+    evidence: a.qaResults?.evidenceCheck?.passed ?? null,
+    n: 1,
+  }
+}
+
+/** Totals come from grouped counts. Only the requested pages carry article text. */
+export function summarizeReportArticles(
+  articles: ReportArticle[],
+  groups: ReportGroup[] = articles.map(asGroup),
+) {
+  const byStatus = Object.fromEntries(ARTICLE_STATUSES.map((s) => [s, 0])) as Record<string, number>
+  const ig = {
+    counts: Object.fromEntries(IG_DECISIONS.map((d) => [d, 0])) as Record<IgDecision, number>,
+    scored: 0,
+  }
+  const st = { p: 0, t: 0 },
+    fc = { p: 0, t: 0 },
+    qu = { p: 0, t: 0 },
+    ev = { p: 0, t: 0 }
+  let articleCount = 0,
+    failureCount = 0,
+    reviewCount = 0,
+    igAwaitingScoreCount = 0
+  const add = (rate: typeof st, value: boolean | null, n: number) => {
+    if (value != null) rate.t += n
+    if (value) rate.p += n
+  }
+  for (const g of groups) {
+    const { n, status, decision } = g
+    articleCount += n
+    byStatus[status] = (byStatus[status] ?? 0) + n
+    add(st, g.structural, n)
+    add(fc, g.fact, n)
+    add(qu, g.qualitative, n)
+    add(ev, g.evidence, n)
+    if (decision && IG_DECISIONS.includes(decision)) {
+      ig.counts[decision] += n
+      ig.scored += n
+    }
+    if (g.archived) continue
+    if (status === 'qa_passed') igAwaitingScoreCount += n
+    if (status === 'needs_revision') failureCount += n
+    if (status === 'needs_review' || status === 'blocked') reviewCount += n
+  }
+  const live = articles.filter((a) => !a.archived)
+  const failures = live.filter((a) => a.status === 'needs_revision')
+  const igReviewQueue = live.filter((a) => a.status === 'needs_review' || a.status === 'blocked')
+  return {
+    articleCount,
     byStatus,
-    withQaCount: withQa.length,
+    withQaCount: st.t,
     st,
     fc,
     qu,
     ev,
+    failureCount,
+    reviewCount,
     failures: failures.map((a) => ({
       id: a.id,
       title: a.title,
       keyword: a.keyword,
       templateName: a.templateName,
-      totalCostUsd: a.totalCostUsd,
       ...failureDetails(a),
     })),
     ig,
@@ -159,10 +167,7 @@ export function summarizeReportArticles(articles: ReportArticle[]) {
         ? { decision: a.informationGain.decision }
         : null,
     })),
-    igAwaitingScoreCount: igAwaitingScore.length,
-    publishedCount: published.length,
-    publishedSpend,
-    waste,
+    igAwaitingScoreCount,
   }
 }
 export type ArticleReportSummary = ReturnType<typeof summarizeReportArticles>

@@ -11,7 +11,7 @@
  *   tsx scripts/ig-e2e-probe.ts state <articleId>     the article's status, decision, run and cost rows
  *   tsx scripts/ig-e2e-probe.ts candidates <domain…>  each domain's review-queue row, or `none`
  */
-import { NULL_QA_RESULTS } from '../../cms/src/components/ops/articleReset'
+import { NULL_QA_RESULTS } from '../../cms/src/lib/articleReset'
 import { CLEARED_INFORMATION_GAIN } from '../../cms/src/lib/articleReviewGate'
 import { initPayload } from '../src/payloadClient'
 

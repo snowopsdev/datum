@@ -36,6 +36,46 @@ test.describe('Frontend', () => {
     await expect(heading).toHaveText('Published articles')
   })
 
+  test('the archive traverses 25 tied publications exactly once and omits withdrawals', async ({
+    page,
+  }) => {
+    const stamp = Date.now()
+    const ordered: string[] = []
+    const ids: number[] = []
+    try {
+      for (let i = 0; i < 26; i++) {
+        const title = `Archive ${stamp} article ${i}`
+        const doc = await seedArticle(payload, {
+          keyword: title,
+          title,
+          status: 'published',
+          publishedAt: '2099-01-01T00:00:00.000Z',
+        })
+        if (!i)
+          await payload.update({ collection: 'articles', id: doc.id, data: { archived: true } })
+        else {
+          ids.push(doc.id)
+          ordered.unshift(title)
+        }
+      }
+      await page.goto('/')
+      const seen: string[] = []
+      for (let n = 0; n < 3; n++) {
+        if (n > 0) await page.getByRole('link', { name: 'Older articles' }).click()
+        await expect(page.locator('.datum-home__item-title').first()).toHaveText(ordered[n * 12])
+        seen.push(
+          ...(await page
+            .locator('.datum-home__item-title')
+            .filter({ hasText: String(stamp) })
+            .allTextContents()),
+        )
+      }
+      expect(seen).toEqual(ordered)
+    } finally {
+      await retireArticles(payload, ids)
+    }
+  })
+
   test('article page renders one FAQ heading', async ({ page }) => {
     const slug = `e2e-faq-${Date.now()}`
     const article = await seedArticle(payload, {

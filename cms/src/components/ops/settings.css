@@ -1,0 +1,21 @@
+.datum-setting label {
+  display: block;
+  margin-bottom: 0.4rem;
+}
+
+.datum-setting select {
+  width: 100%;
+  padding: 0.65rem;
+  border: 1px solid var(--theme-elevation-250);
+  border-radius: 4px;
+  color: var(--theme-text);
+  background: var(--theme-input-bg);
+  font: inherit;
+}
+
+.datum-setting [id$='-help'],
+.field-type.number .field-description {
+  margin-top: 0.4rem;
+  color: var(--theme-elevation-800);
+  line-height: 1.5;
+}

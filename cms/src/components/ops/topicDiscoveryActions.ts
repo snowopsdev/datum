@@ -1,5 +1,7 @@
 'use server'
 
+import { keywordKey, keywordOwner } from '../../lib/keywordKey'
+
 import { revalidatePath } from 'next/cache'
 import { errorMessage } from '../../lib/errorMessage'
 import { requireUser } from '../../lib/requireUser'
@@ -7,13 +9,16 @@ import { runModeFromEnv } from '../../lib/runMode'
 import { loadTenantContextCms } from '../../lib/loadTenantContextCms'
 import { resolveTopicRelevanceModel } from '../../lib/llmSettings'
 import { scoreTopicRelevance } from '../../lib/scoreTopicRelevance'
-import { cachedTopicRelevance, rankByFit, relevanceFingerprint } from '../../lib/tenant/topicRelevance'
+import {
+  cachedTopicRelevance,
+  rankByFit,
+  relevanceFingerprint,
+} from '../../lib/tenant/topicRelevance'
 
 import { createAhrefsClient, type DiscoveredKeyword } from '../../../../pipeline/src/ahrefs'
-import { ActivePipelineRunError } from '../../lib/createPipelineRun'
 import { loadWorkspaceSetup } from '../../lib/loadWorkspaceReadiness'
 import { gateRunReadiness, queueRunForArticles } from '../../lib/queueRunForArticles'
-import type { CreateTopicsResult, DiscoverResult, RecentSearch } from './topicDiscoveryTypes'
+import type { CreateTopicsResult, DiscoverResult } from './topicDiscoveryTypes'
 
 const BOARD_PATH = '/admin/ops/content'
 
@@ -27,7 +32,7 @@ const BOARD_PATH = '/admin/ops/content'
 const TOPIC_SEARCH_TTL_DAYS = 7
 
 /** `  NFL  Games ` and `nfl games` are one question and must share one row. */
-const seedKeyOf = (seed: string): string => seed.trim().toLowerCase().replace(/\s+/g, ' ')
+const seedKeyOf = keywordKey
 
 const isFresh = (fetchedAt: string | null | undefined): boolean => {
   if (!fetchedAt) return false
@@ -40,8 +45,24 @@ const isFresh = (fetchedAt: string | null | undefined): boolean => {
 function cachedCandidates(raw: unknown): DiscoveredKeyword[] | null {
   if (!Array.isArray(raw)) return null
   const rows = raw.flatMap((r): DiscoveredKeyword[] => {
-    if (!r || typeof r !== 'object' || typeof r.keyword !== 'string' || !r.keyword.trim() || ![r.volume,r.difficulty,r.opportunity].every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0)) return []
-    return [{keyword:r.keyword.trim(),volume:r.volume,difficulty:r.difficulty,opportunity:r.opportunity}]
+    if (
+      !r ||
+      typeof r !== 'object' ||
+      typeof r.keyword !== 'string' ||
+      !r.keyword.trim() ||
+      ![r.volume, r.difficulty, r.opportunity].every(
+        (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0,
+      )
+    )
+      return []
+    return [
+      {
+        keyword: r.keyword.trim(),
+        volume: r.volume,
+        difficulty: r.difficulty,
+        opportunity: r.opportunity,
+      },
+    ]
   })
   return rows.length === raw.length ? rows : null
 }
@@ -64,13 +85,26 @@ export async function discoverTopicsAction(
     const seedKey = seedKeyOf(term)
     const country = process.env.AHREFS_COUNTRY || 'us'
 
-    const { docs: cachedDocs } = await payload.find({
-      collection: 'topic-searches',
-      where: { and: [{ seedKey: { equals: seedKey } }, { country: { equals: country } }] },
-      sort: '-fetchedAt',
-      limit: 1,
-      depth: 0,
-    })
+    // Cache, workspace and model selection are independent reads.
+    const mode = runModeFromEnv(process.env)
+    const [{ docs: cachedDocs }, tenant, settings] = await Promise.all([
+      payload.find({
+        collection: 'topic-searches',
+        where: {
+          and: [
+            { mode: { equals: mode } },
+            { seedKey: { equals: seedKey } },
+            { country: { equals: country } },
+          ],
+        },
+        sort: '-fetchedAt',
+        pagination: false,
+        limit: 1,
+        depth: 0,
+      }),
+      loadTenantContextCms(payload, mode),
+      payload.findGlobal({ slug: 'llm-settings', depth: 0, overrideAccess: true }),
+    ])
     const cachedRow = cachedDocs[0]
     const usableCache =
       !options.refresh &&
@@ -80,22 +114,13 @@ export async function discoverTopicsAction(
         ? cachedCandidates(cachedRow.candidates)
         : null
 
-    // Discovery has no pipeline-runs row to carry a mode, so the environment
-    // decides, by the one shared rule — the same signal the run bar shows.
-    const mode = runModeFromEnv(process.env)
-    const tenant = await loadTenantContextCms(payload, mode)
     const candidates =
-      usableCache ??
-      (await createAhrefsClient(mode, tenant.profile).discoverKeywords(
-        term,
-        25,
-      ))
+      usableCache ?? (await createAhrefsClient(mode, tenant.profile).discoverKeywords(term, 25))
     if (candidates.length === 0) {
       return { ok: false, error: `No keywords came back for "${term}". Try a broader phrase.` }
     }
 
     const fetchedAt = usableCache ? String(cachedRow!.fetchedAt) : new Date().toISOString()
-    const settings = await payload.findGlobal({slug:'llm-settings',depth:0,overrideAccess:true})
     const model = resolveTopicRelevanceModel(settings, process.env).model
     const fingerprint = relevanceFingerprint(tenant.icps, tenant.positioning, tenant.profile)
     let relevance = null
@@ -116,7 +141,7 @@ export async function discoverTopicsAction(
         // opportunity, cache the candidates without a fingerprint so the next
         // search retries the scoring, and say why the fit column is missing.
         try {
-          relevance = await scoreTopicRelevance(payload,candidates,tenant,term,model)
+          relevance = await scoreTopicRelevance(payload, candidates, tenant, term, model)
         } catch (e) {
           fitUnavailable = errorMessage(e, 'The audience-fit model did not answer.')
         }
@@ -124,13 +149,39 @@ export async function discoverTopicsAction(
     }
     if (!usableCache || (tenant.icps.length && !reusableRelevance)) {
       const scored = relevance !== null
-      const data = {seed:term,seedKey,country,fetchedAt,resultCount:candidates.length,candidates,relevance,relevanceFingerprint:scored ? fingerprint : null,relevanceModel:scored ? model : null}
-      if (cachedRow) await payload.update({collection:'topic-searches',id:cachedRow.id,overrideAccess:true,data})
-      else await payload.create({collection:'topic-searches',overrideAccess:true,data})
+      const data = {
+        seed: term,
+        mode,
+        seedKey,
+        country,
+        fetchedAt,
+        resultCount: candidates.length,
+        candidates,
+        relevance,
+        relevanceFingerprint: scored ? fingerprint : null,
+        relevanceModel: scored ? model : null,
+      }
+      if (cachedRow)
+        await payload.update({
+          collection: 'topic-searches',
+          id: cachedRow.id,
+          overrideAccess: true,
+          data,
+        })
+      else await payload.create({ collection: 'topic-searches', overrideAccess: true, data })
     }
-    const fitted = candidates.map((c,index) => {
+    const fitted = candidates.map((c, index) => {
       const r = relevance?.[index]
-      return {...c,...(r ? {fit:r.fit,fitAudienceId:typeof r.audienceId === 'number' ? r.audienceId : null,fitReason:r.reason} : {})}
+      return {
+        ...c,
+        ...(r
+          ? {
+              fit: r.fit,
+              fitAudienceId: typeof r.audienceId === 'number' ? r.audienceId : null,
+              fitReason: r.reason,
+            }
+          : {}),
+      }
     })
 
     // Taken-ness is read live even for a cached lookup: articles are created
@@ -138,20 +189,20 @@ export async function discoverTopicsAction(
     // keyword that already has an article.
     const { docs } = await payload.find({
       collection: 'articles',
-      where: { keyword: { in: candidates.map((c) => c.keyword) } },
+      where: { keywordKey: { in: candidates.map((c) => keywordKey(c.keyword)) } },
       pagination: false,
       depth: 0,
       limit: 500,
       select: { keyword: true, archived: true },
     })
-    const taken = new Set(docs.map((d) => d.keyword?.toLowerCase()).filter(Boolean))
+    const taken = new Set(docs.map((d) => keywordKey(d.keyword)).filter(Boolean))
     // An archived article still owns its keyword, so the row stays unpickable —
     // but "removed from the board" and "already being written" are different
     // answers to "why can't I pick this", and the panel says which.
     const archived = new Set(
       docs
         .filter((d) => d.archived)
-        .map((d) => d.keyword?.toLowerCase())
+        .map((d) => keywordKey(d.keyword))
         .filter(Boolean),
     )
 
@@ -163,8 +214,8 @@ export async function discoverTopicsAction(
       ...(fitUnavailable ? { fitUnavailable } : {}),
       candidates: (relevance ? rankByFit(fitted) : fitted).map((c) => ({
         ...c,
-        alreadyTaken: taken.has(c.keyword.toLowerCase()),
-        archived: archived.has(c.keyword.toLowerCase()),
+        alreadyTaken: taken.has(keywordKey(c.keyword)),
+        archived: archived.has(keywordKey(c.keyword)),
       })),
     }
   } catch (e) {
@@ -173,23 +224,23 @@ export async function discoverTopicsAction(
 }
 
 /** The last few subjects searched, so work survives leaving the screen. */
-export async function recentSearchesAction(limit = 6): Promise<RecentSearch[]> {
+export async function recentSearchesAction(): Promise<string[]> {
   try {
     const { payload } = await requireUser('Sign in to discover topics.')
     const { docs } = await payload.find({
       collection: 'topic-searches',
+      where: {
+        mode: { equals: runModeFromEnv(process.env) },
+        country: { equals: process.env.AHREFS_COUNTRY || 'us' },
+      },
       sort: '-fetchedAt',
-      limit,
+      limit: 6,
       pagination: false,
       depth: 0,
       // The cached results are the bulk of each row, and none is shown here.
-      select: { seed: true, fetchedAt: true, resultCount: true },
+      select: { seed: true },
     })
-    return docs.map((d) => ({
-      seed: d.seed,
-      fetchedAt: String(d.fetchedAt),
-      resultCount: d.resultCount ?? 0,
-    }))
+    return docs.map((d) => d.seed)
   } catch {
     return []
   }
@@ -224,7 +275,15 @@ export async function createTopicsAction(input: {
 }): Promise<CreateTopicsResult> {
   try {
     const { payload, user } = await requireUser('Sign in to discover topics.')
-    const wanted = [...new Set(input.keywords.map((k) => k.trim()).filter(Boolean))]
+    const seen = new Set<string>()
+    const wanted = input.keywords
+      .map((k) => k.trim())
+      .filter((keyword) => {
+        const key = keywordKey(keyword)
+        if (!key || seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
     if (wanted.length === 0) return { ok: false, error: 'Pick at least one topic.' }
     if (!Number.isFinite(input.templateId) || input.templateId <= 0) {
       return { ok: false, error: 'Choose a content template.' }
@@ -232,16 +291,20 @@ export async function createTopicsAction(input: {
 
     const { docs: existing } = await payload.find({
       collection: 'articles',
-      where: { keyword: { in: wanted } },
+      where: { keywordKey: { in: [...seen] } },
       pagination: false,
       depth: 0,
       limit: 500,
       select: { keyword: true, archived: true },
     })
-    const taken = new Set(existing.map((d) => d.keyword?.toLowerCase()).filter(Boolean))
-    const free = wanted.filter((k) => !taken.has(k.toLowerCase()))
+    const taken = new Set(existing.map((d) => keywordKey(d.keyword)).filter(Boolean))
+    const free = wanted.filter((k) => !taken.has(keywordKey(k)))
     if (free.length === 0) {
-      return { ok: false, error: 'Every topic you picked already has an article.' }
+      return {
+        ok: false,
+        existingId: existing[0]?.id,
+        error: 'Every topic you picked already has an article.',
+      }
     }
 
     // `wanted` arrives in the order the panel listed it, which is already sorted
@@ -253,38 +316,50 @@ export async function createTopicsAction(input: {
     // Resolved only now that the surviving primary is known; an id that is not
     // an active audience falls back to the primary one.
     const wantedIcpId = Object.entries(input.icpIdByKeyword ?? {}).find(
-      ([keyword]) => keyword.trim().toLowerCase() === primary.toLowerCase(),
+      ([keyword]) => keywordKey(keyword) === keywordKey(primary),
     )?.[1]
     const primaryIcpId =
       setup.icps.find((icp) => icp.id === wantedIcpId)?.id ??
       setup.icps.find((icp) => icp.primary)?.id ??
       null
-    const created = await payload.create({
-      collection: 'articles',
-      data: {
-        keyword: primary,
-        title: primary,
-        status: 'topic_selected',
-        template: input.templateId,
-        secondaryKeywords: secondaries.map((keyword) => ({ keyword })),
-        ...(primaryIcpId != null ? { icp: primaryIcpId } : {}),
-      },
-      user,
-      overrideAccess: false,
-      context: {
-        articleAudit: {
-          actor: typeof user.email === 'string' ? user.email : String(user.id),
-          actorType: 'user' as const,
-          event: 'topic_selected_by_user',
-          summary:
-            secondaries.length > 0
-              ? `Topic chosen from discovery, covering ${secondaries.length + 1} related searches`
-              : 'Topic chosen from discovery',
-          details: { keyword: primary, secondaryKeywords: secondaries, source: 'topic-discovery' },
+    let created
+    try {
+      created = await payload.create({
+        collection: 'articles',
+        depth: 0,
+        data: {
+          keyword: primary,
+          title: primary,
+          status: 'topic_selected',
+          template: input.templateId,
+          secondaryKeywords: secondaries.map((keyword) => ({ keyword })),
+          ...(primaryIcpId != null ? { icp: primaryIcpId } : {}),
         },
-      },
-    })
-
+        user,
+        overrideAccess: false,
+        context: {
+          pipelineMode: setup.readiness.mode,
+          articleAudit: {
+            actor: typeof user.email === 'string' ? user.email : String(user.id),
+            actorType: 'user' as const,
+            event: 'topic_selected_by_user',
+            summary:
+              secondaries.length > 0
+                ? `Topic chosen from discovery, covering ${secondaries.length + 1} related searches`
+                : 'Topic chosen from discovery',
+            details: {
+              keyword: primary,
+              secondaryKeywords: secondaries,
+              source: 'topic-discovery',
+            },
+          },
+        },
+      })
+    } catch (error) {
+      const existingId = await keywordOwner(payload, primary)
+      if (!existingId) throw error
+      return { ok: false, existingId, error: 'Another editor already created this topic.' }
+    }
     // Research starts on its own. There is no "run" button to find afterwards:
     // the next thing the editor sees is the brief. If the workspace cannot run
     // — missing keys, unfinished governance, or a live run nobody has agreed
@@ -300,14 +375,13 @@ export async function createTopicsAction(input: {
         runId = (await queueRunForArticles(payload, user, [created], readiness)).runId
         researchQueued = true
       } catch (e) {
-        // `selected` runs queue behind an active one, so this is only reached
-        // on a real failure; the piece is still there for a later run.
-        if (!(e instanceof ActivePipelineRunError)) throw e
-        researchBlockedReason = e.message
+        // The topic and its audit already committed. The editor needs the
+        // saved article's link to retry research without creating it again.
+        researchBlockedReason = errorMessage(e, 'Could not queue research.')
       }
     }
 
-    revalidatePath(BOARD_PATH)
+    if (!researchQueued) revalidatePath(BOARD_PATH)
     revalidatePath('/admin/ops/new')
     return {
       ok: true,

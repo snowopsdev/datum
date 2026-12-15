@@ -1,4 +1,5 @@
 import type { Payload, PayloadRequest, TypedUser } from 'payload'
+import type { PipelineRun } from '../payload-types'
 
 /**
  * Which articles a pipeline run is actually carrying right now.
@@ -13,36 +14,33 @@ import type { Payload, PayloadRequest, TypedUser } from 'payload'
 /** A run that has not settled: the job is waiting or executing. */
 export const ACTIVE_RUN_STATUSES = ['queued', 'running'] as const
 
-/**
- * Every article id listed on a `queued` or `running` run.
- *
- * One query for the whole page rather than one per row. `articles` is a
- * `hasMany` relationship (`collections/PipelineRuns.ts`), so at depth 0 it
- * arrives as ids; a populated row is tolerated because `depth` is the caller's
- * business, not this function's contract.
- *
- * `limit: 0` is the only way to ask for all of them. `pagination: false` skips
- * the count query but leaves the row cap in place — the drizzle adapter clears
- * `limit` only when it is exactly 0 (`@payloadcms/drizzle` `findMany`) — and a
- * truncated set here does not fail loudly: it marks articles a run is carrying
- * as stalled, which is the exact lie this module exists to stop telling.
- */
-export async function activeRunArticleIds(
-  payload: Payload,
-  user: TypedUser | null,
-): Promise<Set<number>> {
+/** The board needs every active run for membership. Only the live bar caps its preview. */
+export async function loadActiveRuns(payload: Payload, user: TypedUser | null, limit = 0) {
   const { docs } = await payload.find({
     collection: 'pipeline-runs',
     where: { status: { in: [...ACTIVE_RUN_STATUSES] } },
-    select: { articles: true },
+    select: {
+      runId: true,
+      status: true,
+      mode: true,
+      startedAt: true,
+      createdAt: true,
+      articles: true,
+    },
+    sort: 'createdAt',
     pagination: false,
-    limit: 0,
+    limit,
     depth: 0,
     user: user ?? undefined,
     overrideAccess: false,
   })
+  return docs
+}
+
+/** Payload relationships may be ids or populated documents. */
+export function activeRunArticleIds(runs: Pick<PipelineRun, 'articles'>[]): Set<number> {
   const ids = new Set<number>()
-  for (const run of docs) {
+  for (const run of runs) {
     if (!Array.isArray(run.articles)) continue
     for (const article of run.articles) {
       const id = typeof article === 'number' ? article : article?.id
@@ -73,6 +71,7 @@ export async function activeRunIdForArticles(
     },
     req,
     select: { runId: true },
+    pagination: false,
     limit: 1,
     depth: 0,
     user: user ?? undefined,
@@ -84,7 +83,7 @@ export async function activeRunIdForArticles(
 /**
  * Whether an active run lists this one article.
  *
- * A count rather than `activeRunArticleIds().has(id)`: the review page asks
+ * A count rather than loading all active runs: the review page asks
  * about a single article, and pushing the predicate into the query keeps it
  * O(1) rows however many runs the workspace has accumulated.
  */

@@ -2,7 +2,7 @@
 
 import { toast } from '@payloadcms/ui'
 import { useRouter } from 'next/navigation'
-import React, { useMemo, useState, useTransition } from 'react'
+import React, { useState, useTransition } from 'react'
 
 import {
   COMPANY_MENTIONS_OPTIONS,
@@ -20,8 +20,8 @@ import './ops.css'
 type Tab = 'outline' | 'rules' | 'seo' | 'examples'
 
 type Props = {
-  templates: TemplateConfigDTO[]
-  initialId: number | null
+  templates: { id: number; name: string; requiredCount: number }[]
+  selected: TemplateConfigDTO | null
 }
 
 /** Everything the Save button saves, in the shape the unsaved check compares. */
@@ -72,15 +72,11 @@ const formOf = (t: TemplateConfigDTO | null): TemplateForm => ({
   seoSpec: t?.seoSpec ?? DEFAULT_SEO,
 })
 
-export function TemplateConfigEditor({ templates, initialId }: Props) {
+export function TemplateConfigEditor({ templates, selected }: Props) {
   const router = useRouter()
-  const [selectedId, setSelectedId] = useState<number | null>(initialId ?? templates[0]?.id ?? null)
+  const [query, setQuery] = useState('')
   const [tab, setTab] = useState<Tab>('outline')
-  const selected = useMemo(
-    () => templates.find((t) => t.id === selectedId) ?? templates[0] ?? null,
-    [templates, selectedId],
-  )
-
+  const matches = templates.filter((t) => t.name.toLowerCase().includes(query.trim().toLowerCase()))
   const [outline, setOutline] = useState(selected?.outline ?? '')
   const [example, setExample] = useState(selected?.example ?? '')
   const [companyMentions, setCompanyMentions] = useState<CompanyMentions>(
@@ -93,7 +89,6 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
   )
   const [seo, setSeo] = useState(selected?.seoSpec ?? DEFAULT_SEO)
   const [pending, startTransition] = useTransition()
-  const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [newName, setNewName] = useState('')
   const [adding, setAdding] = useState(false)
@@ -125,22 +120,26 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
     version: selected?.updatedAt ?? null,
     onReset: applyForm,
     labels: FORM_LABELS,
-    save: async (baseline) => {
+    save: async (baseline, version) => {
       if (!selected) return null
       setError(null)
       try {
         const result = unwrap(
-          await saveTemplateConfigAction(selected.id, {
-            // The outline and example go through a lossy plain-to-Lexical
-            // conversion, so they are only sent when they actually changed.
-            ...(form.outline !== baseline.outline ? { outline } : {}),
-            ...(form.example !== baseline.example ? { example } : {}),
-            companyMentions,
-            dos: dos.split('\n'),
-            donts: donts.split('\n'),
-            requiredSections: requiredSections.split('\n'),
-            seoSpec: seo,
-          }),
+          await saveTemplateConfigAction(
+            selected.id,
+            {
+              // The outline and example go through a lossy plain-to-Lexical
+              // conversion, so they are only sent when they actually changed.
+              ...(form.outline !== baseline.outline ? { outline } : {}),
+              ...(form.example !== baseline.example ? { example } : {}),
+              companyMentions,
+              dos: dos ? dos.split('\n') : [],
+              donts: donts ? donts.split('\n') : [],
+              requiredSections: requiredSections ? requiredSections.split('\n') : [],
+              seoSpec: seo,
+            },
+            version,
+          ),
         )
         // The textareas show what was stored, through the same mapping the
         // page reads it with: a blank line or padded outline is gone.
@@ -160,13 +159,8 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
     },
   })
 
-  const loadTemplate = (t: TemplateConfigDTO) => {
-    setSelectedId(t.id)
-    applyForm(formOf(t))
-    setMessage(null)
-    setError(null)
-    router.replace(`/admin/ops/templates?id=${t.id}`)
-  }
+  const loadTemplate = (id: number) =>
+    startTransition(() => router.push(`/admin/ops/templates?id=${id}`))
 
   const save = () =>
     startTransition(async () => {
@@ -180,7 +174,6 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
   }
 
   const createNow = () => {
-    setMessage(null)
     setError(null)
     startTransition(() =>
       settle(async () => {
@@ -192,13 +185,8 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
         const created = result.template
         setNewName('')
         setAdding(false)
-        // `loadTemplate` is what moves both the selection *and* every editor field.
-        // Pushing the URL alone would not: this component does not remount, so
-        // `initialId` is only read once and the panel would keep showing whichever
-        // template was open when the form was submitted.
-        loadTemplate(created)
-        setMessage(`Created ${created.name}. Fill in its outline, rules and required sections below.`)
-        router.refresh()
+        toast.success(`Created ${created.name}.`)
+        loadTemplate(created.id)
       }, setError),
     )
   }
@@ -282,7 +270,14 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
 
       <div className="datum-ops__tpl">
         <aside className="datum-ops__tpl-list">
-          {templates.map((t) => (
+          {templates.length > 10 && (
+            <label className="datum-ops__field">
+              Find a template
+              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </label>
+          )}
+          {matches.length === 0 && <p role="status">No matching templates.</p>}
+          {matches.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -292,13 +287,13 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
               // switching mid-save would load one template's result into another.
               disabled={pending}
               onClick={() => {
-                if (t.id !== selected.id) guard.guardLeave(() => loadTemplate(t))
+                if (t.id !== selected.id) guard.guardLeave(() => loadTemplate(t.id))
               }}
             >
               {t.name}
               <span>
-                {t.requiredSections.length} required section
-                {t.requiredSections.length === 1 ? '' : 's'}
+                {t.requiredCount} required section
+                {t.requiredCount === 1 ? '' : 's'}
               </span>
             </button>
           ))}
@@ -310,7 +305,6 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
               disabled={pending}
               onClick={() => {
                 setAdding(true)
-                setMessage(null)
                 setError(null)
               }}
               type="button"
@@ -351,7 +345,6 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
                 {error}
               </p>
             ) : null}
-            {message ? <p className="datum-ops__ok">{message}</p> : null}
 
             {tab === 'outline' ? (
               <>
@@ -393,7 +386,10 @@ export function TemplateConfigEditor({ templates, initialId }: Props) {
                     ))}
                   </select>
                   <p className="datum-ops__hint">
-                    {COMPANY_MENTIONS_OPTIONS.find((option) => option.value === companyMentions)?.hint}{' '}
+                    {
+                      COMPANY_MENTIONS_OPTIONS.find((option) => option.value === companyMentions)
+                        ?.hint
+                    }{' '}
                     The writer and the reviewer both get this rule. Your audience and positioning
                     shape every piece either way.
                   </p>

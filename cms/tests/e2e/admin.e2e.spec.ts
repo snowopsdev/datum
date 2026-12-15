@@ -19,7 +19,7 @@ test.describe('Admin Panel', () => {
       payload.count({ collection: 'articles', where: { archived: { not_equals: true } } }),
     ])
     dashboardPath =
-      setup.readiness.governance.ready && articles.totalDocs > 0 ? '/admin/ops/content' : '/admin'
+      setup.readiness.ready && articles.totalDocs > 0 ? '/admin/ops/content' : '/admin'
 
     const context = await browser.newContext()
     page = await context.newPage()

@@ -41,7 +41,9 @@ export function ContentRunForm({
 
   function submit(event: React.FormEvent) {
     event.preventDefault()
+    if (pending || disabled || !chosenTemplateId || (mode === 'live' && !confirmLiveCost)) return
     setMessage(null)
+    setConfirmLiveCost(false)
     startTransition(() =>
       settle(async () => {
         const result = await startContentRunAction({
@@ -69,7 +71,10 @@ export function ContentRunForm({
           <span>Content template</span>
           <select
             disabled={pending || disabled}
-            onChange={(event) => setTemplateId(Number(event.target.value))}
+            onChange={(event) => {
+              setConfirmLiveCost(false)
+              setTemplateId(Number(event.target.value))
+            }}
             required
             value={templateId}
           >
@@ -86,7 +91,10 @@ export function ContentRunForm({
         <span>Topics</span>
         <select
           disabled={pending || disabled}
-          onChange={(event) => setCount(Number(event.target.value))}
+          onChange={(event) => {
+            setConfirmLiveCost(false)
+            setCount(Number(event.target.value))
+          }}
           value={count}
         >
           {[1, 2, 3, 4, 5].map((value) => (
@@ -109,11 +117,16 @@ export function ContentRunForm({
       ) : null}
       <button
         className="datum-ops__primary-action"
-        disabled={pending || disabled || templates.length === 0}
+        disabled={pending || disabled || !chosenTemplateId || (mode === 'live' && !confirmLiveCost)}
         type="submit"
       >
         {pending ? 'Queuing…' : 'Find gaps and research them'}
       </button>
+      {runActive ? (
+        <p className="datum-ops__hint" role="status">
+          You can search for gaps when the current run finishes.
+        </p>
+      ) : null}
       {message ? (
         <p className="datum-ops__form-message" role="status">
           {message}

@@ -123,6 +123,8 @@ html[data-theme='dark'] {
 }
 
 .datum-ops {
+  /* Leave room to scroll the last row of controls above the fixed run bar. */
+  padding-bottom: var(--datum-runbar-h, 0px);
   --ops-radius-xs: 4px;
   --ops-radius-md: 8px;
   --ops-radius-lg: 12px;
@@ -189,7 +191,7 @@ html[data-theme='dark'] {
     sans-serif;
   text-decoration: none;
   /* Off-screen until focused, but still in the tab order and the a11y tree. */
-  transform: translateY(-200%);
+  transform: translateX(-200%);
 }
 
 .datum-skip-link:focus,
@@ -2097,6 +2099,10 @@ body:has(.datum-runbar) [data-sonner-toaster][data-y-position='bottom'] {
    Mounted from a Payload provider, so it is outside `.datum-ops`. It only uses
    the `--ops-*` and `--ds-*` tokens (colour and motion), which live on :root. */
 
+html:has(.datum-runbar) {
+  scroll-padding-bottom: calc(var(--datum-runbar-h, 56px) + 8px);
+}
+
 .datum-runbar {
   position: fixed;
   left: 0;
@@ -2920,6 +2926,25 @@ body:has(.datum-runbar) [data-sonner-toaster][data-y-position='bottom'] {
 
 /* ── New content: template cards ───────────────────────────────────────── */
 
+.datum-new__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-right: 16px;
+  background: var(--ops-canvas-soft);
+  border-bottom: 1px solid var(--ops-hairline);
+}
+
+.datum-new__heading h2 {
+  border-bottom: none;
+}
+
+.datum-new__heading a {
+  font-size: 13px;
+  color: var(--ops-primary-text);
+}
+
 .datum-new__cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -2929,6 +2954,8 @@ body:has(.datum-runbar) [data-sonner-toaster][data-y-position='bottom'] {
 .datum-new__card {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 6px;
   padding: 16px;
   text-align: left;
@@ -2964,14 +2991,45 @@ body:has(.datum-runbar) [data-sonner-toaster][data-y-position='bottom'] {
 }
 
 .datum-new__card em {
+  margin-top: auto;
   font-style: normal;
   font-size: 11px;
   color: var(--ops-ink-faint);
 }
 
-.datum-new__card--add {
-  border-style: dashed;
-  background: var(--ops-canvas-soft);
+.datum-new__intent {
+  display: none;
+}
+
+.datum-new__keyword {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .datum-new__cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .datum-new__card {
+    padding: 12px;
+    gap: 4px;
+  }
+
+  .datum-new__card span {
+    display: none;
+  }
+
+  .datum-new__intent {
+    display: block;
+    margin: 12px 0 0;
+    color: var(--ops-ink-muted);
+    font-size: 13px;
+    line-height: 1.4;
+  }
 }
 
 .datum-new__auto > summary {

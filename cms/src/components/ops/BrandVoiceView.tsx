@@ -2,8 +2,8 @@ import { loadSuggestionForEditor } from '../../lib/setupSuggestions/presentation
 import type { AdminViewServerProps } from 'payload'
 import { DefaultTemplate } from '@payloadcms/next/templates'
 import { Gutter } from '@payloadcms/ui'
-import { redirect } from 'next/navigation'
-import React from 'react'
+import { editorId } from './editorId'
+import { notFound, redirect } from 'next/navigation'
 
 import { brandVoiceContentOf } from '../../lib/brandVoice'
 import type { BrandVoice, GovernanceAudit } from '../../payload-types'
@@ -60,14 +60,38 @@ export async function BrandVoiceView(props: AdminViewServerProps) {
     // Nothing here reads a relationship: the uploaded guide is not shown.
     depth: 0,
     limit: 20,
+    pagination: false,
     sort: '-updatedAt',
     user: req.user,
     overrideAccess: false,
   })
-  const records = (docs as BrandVoice[]).map(toDTO)
-
-  const idStr = param(searchParams?.id)
-  const requestedId = idStr && Number.isFinite(Number(idStr)) ? Number(idStr) : null
+  const requestedId = editorId(searchParams?.id)
+  const records = docs.map(toDTO)
+  const read = {
+    collection: 'brand-voices',
+    depth: 0,
+    user: req.user,
+    overrideAccess: false,
+  } as const
+  if (requestedId !== null && !records.some((r) => r.id === requestedId)) {
+    const requested = await req.payload.findByID({ ...read, id: requestedId, disableErrors: true })
+    if (!requested) notFound()
+    records.push(toDTO(requested))
+  }
+  for (const status of ['active', 'draft'] as const) {
+    if (docs.length === 20 && !records.some((r) => r.status === status)) {
+      const {
+        docs: [record],
+      } = await req.payload.find({
+        ...read,
+        where: { status: { equals: status } },
+        sort: '-updatedAt',
+        limit: 1,
+        pagination: false,
+      })
+      if (record) records.push(toDTO(record))
+    }
+  }
   const selected =
     records.find((r) => r.id === requestedId) ??
     records.find((r) => r.status === 'active') ??

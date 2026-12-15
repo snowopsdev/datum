@@ -53,9 +53,18 @@ it('shows the outline as stored after a save, so trimmed text is not left lookin
     ok: true,
     dropped: 0,
     updatedAt: '2030-01-01T00:00:00.000Z',
-    template: { ...template, outline: '## Verdict\nPick one.', updatedAt: '2030-01-01T00:00:00.000Z' },
+    template: {
+      ...template,
+      outline: '## Verdict\nPick one.',
+      updatedAt: '2030-01-01T00:00:00.000Z',
+    },
   })
-  render(React.createElement(TemplateConfigEditor, { templates: [template], initialId: 3 }))
+  render(
+    React.createElement(TemplateConfigEditor, {
+      templates: [{ ...template, requiredCount: 1 }],
+      selected: template,
+    }),
+  )
   const outline = () => screen.getByLabelText('Outline') as HTMLTextAreaElement
   fireEvent.change(outline(), { target: { value: '## Verdict\n\nPick one.   \n\n' } })
 
@@ -72,7 +81,12 @@ it('shows the gate’s message when the save is refused, and keeps the edit', as
     ok: false,
     error: 'Required sections must be unique.',
   })
-  render(React.createElement(TemplateConfigEditor, { templates: [template], initialId: 3 }))
+  render(
+    React.createElement(TemplateConfigEditor, {
+      templates: [{ ...template, requiredCount: 1 }],
+      selected: template,
+    }),
+  )
   const outline = () => screen.getByLabelText('Outline') as HTMLTextAreaElement
   fireEvent.change(outline(), { target: { value: '## Verdict\n\nPick one.' } })
 
@@ -86,9 +100,16 @@ it('shows the gate’s message when the save is refused, and keeps the edit', as
 it('marks the open template and the open tab for assistive tech, not just by class', () => {
   localStorage.clear()
   const other: TemplateConfigDTO = { ...template, id: 4, name: 'How-to' }
-  render(React.createElement(TemplateConfigEditor, { templates: [template, other], initialId: 3 }))
+  render(
+    React.createElement(TemplateConfigEditor, {
+      templates: [template, other].map((t) => ({ ...t, requiredCount: 1 })),
+      selected: template,
+    }),
+  )
 
-  expect(screen.getByRole('button', { name: /^Comparison/ }).getAttribute('aria-current')).toBe('true')
+  expect(screen.getByRole('button', { name: /^Comparison/ }).getAttribute('aria-current')).toBe(
+    'true',
+  )
   expect(screen.getByRole('button', { name: /^How-to/ }).getAttribute('aria-current')).toBeNull()
 
   const tab = (name: string) => screen.getByRole('button', { name })

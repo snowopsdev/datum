@@ -79,7 +79,13 @@ a:focus {
 }
 
 .datum-home__empty {
-  color: #a39e98;
+  color: #615d59;
+}
+
+.datum-home__older {
+  display: inline-block;
+  margin-top: 24px;
+  color: #0558a1;
 }
 
 .datum-home__list {

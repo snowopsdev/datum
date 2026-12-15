@@ -3,9 +3,12 @@
 import { revalidatePath } from 'next/cache'
 import { requireUser } from '../../lib/requireUser'
 
-import { activeRunIncludesArticle } from '@/lib/activeRuns'
+import { sql } from '@payloadcms/db-postgres'
+import { runModeFromEnv } from '@/lib/runMode'
+import { withRunCreationLock } from '@/lib/createPipelineRun'
+import { withPayloadTransaction } from '@/lib/payloadTransaction'
+import { activeRunIncludesArticle, activeRunIdForArticles } from '@/lib/activeRuns'
 import { CLEARED_INFORMATION_GAIN, OVERRIDABLE_STATUSES } from '@/lib/articleReviewGate'
-import { ActivePipelineRunError } from '@/lib/createPipelineRun'
 import { errorMessage } from '@/lib/errorMessage'
 import { loadWorkspaceSetup } from '@/lib/loadWorkspaceReadiness'
 import { gateRunReadiness, queueRunForArticles } from '@/lib/queueRunForArticles'
@@ -13,7 +16,7 @@ import { revalidatePublishedArticle } from '@/lib/revalidatePublishedArticle'
 import type { Article } from '@/payload-types'
 
 import { attempt, type ActionResult } from './actionResult'
-import { CLEARED_SCHEDULE, NULL_QA_RESULTS } from './articleReset'
+import { CLEARED_SCHEDULE, NULL_QA_RESULTS } from '../../lib/articleReset'
 import { buildRegenerateRevisionNotes, type ArticleStatus } from './articleStatus'
 import { isSendBackReasonCode, type SendBackReasonCode } from './sendBackReasons'
 
@@ -166,15 +169,14 @@ async function queueRunAfterRework(
 ): Promise<QueuedRunResult> {
   if (options?.queueRun === false) return { queued: false }
 
-  const { readiness } = await loadWorkspaceSetup(payload)
-  const notReady = gateRunReadiness(readiness, options?.confirmLiveCost)
-  if (notReady) return { queued: false, reason: notReady }
-
   try {
+    const { readiness } = await loadWorkspaceSetup(payload)
+    const notReady = gateRunReadiness(readiness, options?.confirmLiveCost)
+    if (notReady) return { queued: false, reason: notReady }
+
     const { runId } = await queueRunForArticles(payload, user, [article], readiness)
     return { queued: true, runId }
   } catch (error) {
-    if (error instanceof ActivePipelineRunError) return { queued: false, reason: error.message }
     return { queued: false, reason: errorMessage(error, 'Could not start a run for this article.') }
   }
 }
@@ -679,5 +681,98 @@ export async function regenerateArticleAction(
     })
     revalidateOps(articleId)
     return queueRunAfterRework(payload, user, updated, options)
+  })
+}
+
+/** Explicitly discard a sample before fresh research. This does not enqueue paid work. */
+export async function restartSampleAction(
+  id: number,
+  openedAt: string,
+): Promise<ActionResult<StatusResult>> {
+  return attempt('Could not restart this sample.', async () => {
+    const { payload, user } = await requireUser('Sign in to restart this sample.')
+    if (runModeFromEnv(process.env) !== 'live')
+      throw new Error('Switch to live providers before restarting a sample.')
+    const article = await withPayloadTransaction(payload, user, (tx) =>
+      withRunCreationLock(
+        payload,
+        user,
+        async (req) => {
+          await tx.db.execute(sql`SELECT id FROM articles WHERE id=${id} FOR NO KEY UPDATE`)
+          const sample = await payload.findByID({
+            collection: 'articles',
+            id,
+            req,
+            depth: 0,
+            overrideAccess: false,
+          })
+          if (sample.pipelineMode !== 'mock' || sample.updatedAt !== openedAt)
+            throw new Error('This sample has changed. Reload the article before restarting.')
+          if (await activeRunIdForArticles(payload, user, [id], req))
+            throw new Error('Wait for the active run to finish.')
+          await payload.update({
+            collection: 'articles',
+            id,
+            req,
+            depth: 0,
+            overrideAccess: true,
+            data: {
+              status: 'topic_selected',
+              archived: false,
+              title: sample.keyword,
+              body: null,
+              faqItems: [],
+              evidenceCitations: null,
+              titleTag: null,
+              metaDescription: null,
+              ogTitle: null,
+              ogDescription: null,
+              ogImage: null,
+              brief: {
+                angle: null,
+                angleOptions: null,
+                audience: null,
+                sections: [],
+                mustCover: null,
+                opportunities: null,
+                notes: null,
+                approvedAt: null,
+                approvedBy: null,
+              },
+              research: {
+                rankingPagesSummary: null,
+                commonSubtopics: [],
+                relatedQuestions: [],
+                snapshot: null,
+                queryCluster: null,
+                facets: null,
+                gaps: null,
+              },
+              totalCostUsd: null,
+              qaModels: null,
+              qaResults: NULL_QA_RESULTS,
+              informationGain: NULL_INFORMATION_GAIN,
+              reviewNotes: null,
+              reviewJustification: null,
+              reviewedBy: null,
+              revisionNotes: null,
+              ...CLEARED_SCHEDULE,
+              publishedAt: null,
+            },
+            context: auditContext(
+              user,
+              'sample_restarted',
+              'Cleared sample content for live research',
+              { from: sample.status, wasArchived: sample.archived },
+            ),
+          })
+          return sample
+        },
+        tx,
+      ),
+    )
+    if (article.status === 'published') revalidatePublishedArticle(article)
+    revalidateOps(id)
+    return { status: 'topic_selected' as const }
   })
 }

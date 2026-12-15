@@ -2,6 +2,14 @@
 
 The documented operational contracts of a running Datum instance: queues, limits, event delivery, caching, and scheduling. If a number or behavior here drifts from the code, the code wins — file the drift as a bug against this page.
 
+## Database upgrade
+
+Pause old writers and workers. Back up the database and run `npm run payload --workspace cms -- migrate` against the deployment database before switching the web process, CLI and all three queues together.
+
+Migration `20261215_021010_execution_integrity` normalizes primary keywords by trimming, lowercasing and collapsing whitespace. Each key belongs to one article in this workspace, including archived articles. If a keyword is empty or several records share a key, the migration stops, rolls back and lists the affected IDs for up to ten groups. Use the prior editor to give each record a distinct primary topic, then retry. Keep the audit, cost and scoring history intact. Archiving a duplicate keeps its keyword reserved.
+
+The migration identifies prior samples from model and pipeline audit records. Records with no evidence of a pipeline origin keep their manual status. Review legacy publications of uncertain origin before exposing a demo database to readers. Historical search and corpus entries with no recorded mode cannot supply a live run.
+
 ## Job queues
 
 All background work runs on Payload's jobs queue. In development every queue auto-runs (`payload.config.ts` `jobs.autoRun`); in production nothing runs in-process — an external scheduler must invoke each queue:
@@ -14,7 +22,11 @@ All background work runs on Payload's jobs queue. In development every queue aut
 
 Invoke the npm scripts, or set `NODE_ENV=production` yourself if you call `payload jobs:run` directly. The Payload CLI does not set it, and without it the Postgres adapter runs its development schema push against the database on every invocation, outside migrations. The three scripts set `DISABLE_DEV_PUSH=true` so they are safe either way.
 
+**Reports → Queue activity** shows due jobs, jobs processing, failed jobs and the oldest waiting creation time for each consumer. Future retries are excluded from the waiting count. Expand task history to distinguish publication, recovery and suggestions. The most recent success and failure timestamps survive deletion of completed jobs. An idle queue alone cannot establish that a worker is running. A growing backlog without completions calls for checking the scheduler. For work in progress, check the run heartbeat first.
+
 ### Content runs
+
+`configSnapshot` preserves what the operator requested. At claim time the worker checks provider mode and compares the live model IDs with that confirmation. Changed live models require a new confirmed run. `executionSnapshot` records the effective models, policy, template revisions, audience IDs, voice and workspace fingerprints used by the stages. Retrying creates a new run and leaves earlier records intact. The CLI freezes its article list before processing. An empty list advances nothing.
 
 - **One active run at a time.** `createPipelineRun` takes a `read committed` transaction plus a Postgres advisory lock (`pg_advisory_xact_lock(424242, 434343)`); a second concurrent launch gets `ActivePipelineRunError`. Runs from the `selected` source are exempt from the one-active-run rule.
 - `content-run` has `retries: 0` and concurrency key `content-pipeline`: a failed run stays failed (its articles keep their statuses and the next run retries them), and two runs never execute concurrently.
@@ -58,6 +70,10 @@ Configured in the admin **Webhooks** global, each field falling back to `WEBHOOK
 - Mock mode is the default whenever no LLM provider key is present (`MOCK_MODE` can force it); mock runs make no outbound LLM or Ahrefs calls but still write cost-log rows, so reports work locally.
 - Every pipeline LLM call goes through `completeJSONLogged()` and writes an append-only `cost-log` row (provider, model, tokens, USD). Ahrefs live mode requires `AHREFS_API_KEY`; without it, topic discovery and research fail with a message naming the key (the admin's readiness check lists it as missing before a run can start). Live runs never fall back to the demo SERP.
 
+Production hides sample articles and refuses manual or scheduled sample publishing. Only an isolated demo using `MOCK_MODE=true` can opt in with `ALLOW_MOCK_PUBLICATION=true`. Use consistent settings on web and workers. For a sample in a live workspace, **Restart sample** keeps its topic, template, audience and history and clears the demo brief, draft, schedule and verdicts. For an archived publication, restarting returns the topic to the content list without republishing. Starting fresh research requires a separate cost confirmation. Approve the resulting brief before generation.
+
+Reports and the CLI use the same cost ledger. Period spend includes provider costs for workspace and article calls during the interval. Lifetime cost per published article counts unarchived live and manual publications, including those with no recorded cost. Sample publications are excluded from both the provider spend and the publication count for this metric. Other article spend includes provider charges on samples, in-progress drafts and archived articles, even before QA. Workspace-only calls stay separate. Mock rows contribute to call counts and simulated estimates only.
+
 ## Fixed limits worth knowing
 
 | Limit | Value | Where |
@@ -68,8 +84,8 @@ Configured in the admin **Webhooks** global, each field falling back to `WEBHOOK
 | Publish-due cron | every 5 min | `cms/src/jobs/publishDue.ts` |
 | Public page ISR window | 300 s | `cms/src/app/(frontend)/articles/[slug]/page.tsx` |
 | Content page | 50 articles; search and tab counts cover all non-archived articles | `cms/src/components/ops/contentListData.ts` |
-| Reports queries | All articles and period runs; cost logs aggregated in Postgres by stage and model, one query | `cms/src/lib/reportQueries.ts` |
-| Article audit timeline | Latest 100 article events and 100 model calls; evidence fetched when opened | `cms/src/components/ops/ArticleReviewView.tsx` |
+| Reports queries | Postgres aggregates with 8 cards per failure or review page and 5 recent failed runs | `cms/src/lib/reportQueries.ts` |
+| Article audit timeline | 50 events per cursor page, including model calls. Details load on demand | `cms/src/components/ops/auditPage.ts` |
 | Run status polling | 3 seconds active, 15 seconds idle, measured after each response; paused in hidden tabs | `cms/src/components/ops/runPolling.ts` |
 | Rendered scorecard claims | 60 | `cms/src/components/ops/articleStatus.ts` |
 | Read-only statuses | `drafted`, `qa_passed` | `cms/src/lib/articleStatusMeta.ts` |

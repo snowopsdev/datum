@@ -2,7 +2,6 @@ import { DefaultTemplate } from '@payloadcms/next/templates'
 import { Gutter } from '@payloadcms/ui'
 import { redirect } from 'next/navigation'
 import type { AdminViewServerProps } from 'payload'
-import React from 'react'
 
 import { SetupChecklist } from './SetupChecklist'
 import { loadSetupChecklistData } from './setupChecklistData'

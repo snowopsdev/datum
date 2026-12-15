@@ -1,3 +1,4 @@
+import type { Where } from 'payload'
 /**
  * The one mock/live rule. Dependency-free on purpose: the pipeline config, the
  * CMS-side model calls and the readiness check all import it, and none of them
@@ -43,4 +44,29 @@ export function runModeProblem(env: Env): string | undefined {
   return raw === undefined
     ? undefined
     : `MOCK_MODE has an unrecognised value: "${raw}". Treated as mock mode until it is set to true or false`
+}
+
+export function samplePublishingAllowed(env: Env = process.env) {
+  return (
+    runModeFromEnv(env) === 'mock' &&
+    (env.NODE_ENV === 'development' ||
+      env.NODE_ENV === 'test' ||
+      (env.ALLOW_MOCK_PUBLICATION === 'true' &&
+        TRUE_VALUES.includes(env.MOCK_MODE?.trim().toLowerCase() ?? '')))
+  )
+}
+
+/** Manual articles have no pipeline origin. Samples never become live evidence. */
+export function excludeSamples(): Where {
+  return { or: [{ pipelineMode: { exists: false } }, { pipelineMode: { equals: 'live' } }] }
+}
+
+export function checkStageMode(origin: RunMode | null | undefined, mode: RunMode, stage: string) {
+  if (origin && origin !== mode && !(stage === 'research' && mode === 'live')) {
+    throw new Error(
+      origin === 'live'
+        ? 'Switch back to live providers to continue working on this article.'
+        : 'This article belongs to a different provider mode. Restart the sample before continuing.',
+    )
+  }
 }

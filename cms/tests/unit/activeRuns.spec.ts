@@ -5,6 +5,7 @@ import {
   ACTIVE_RUN_STATUSES,
   activeRunArticleIds,
   activeRunIncludesArticle,
+  loadActiveRuns,
 } from '@/lib/activeRuns'
 
 /** A Payload stand-in: these two helpers are one query each, so assert the query. */
@@ -13,7 +14,7 @@ const payloadWith = (overrides: Partial<Payload>) => overrides as unknown as Pay
 describe('active run membership', () => {
   it('asks for every active run rather than the first page of them', async () => {
     const find = vi.fn().mockResolvedValue({ docs: [] })
-    await activeRunArticleIds(payloadWith({ find }), null)
+    await loadActiveRuns(payloadWith({ find }), null)
 
     expect(find).toHaveBeenCalledTimes(1)
     const [args] = find.mock.calls[0]
@@ -30,7 +31,7 @@ describe('active run membership', () => {
     const find = vi.fn().mockResolvedValue({
       docs: [{ articles: [1, 2] }, { articles: [{ id: 2 }, { id: 3 }] }, { articles: null }, {}],
     })
-    expect([...(await activeRunArticleIds(payloadWith({ find }), null))].sort()).toEqual([1, 2, 3])
+    expect([...activeRunArticleIds(await loadActiveRuns(payloadWith({ find }), null))].sort()).toEqual([1, 2, 3])
   })
 
   it('asks one counting question about one article', async () => {

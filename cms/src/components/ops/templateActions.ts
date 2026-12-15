@@ -1,5 +1,7 @@
 'use server'
 
+import { lockEditorRevision } from '../../lib/editorRevision'
+import { withPayloadTransaction } from '../../lib/payloadTransaction'
 import { revalidatePath } from 'next/cache'
 import { requireUser } from '../../lib/requireUser'
 
@@ -32,6 +34,7 @@ export type TemplateConfigInput = {
 export async function saveTemplateConfigAction(
   templateId: number,
   input: TemplateConfigInput,
+  openedAt: string | null,
 ): Promise<ActionResult<{ dropped: number; updatedAt: string; template: TemplateConfigDTO }>> {
   return attempt('Could not save the template.', async () => {
     const { payload, user } = await requireUser('Unauthorized')
@@ -64,17 +67,21 @@ export async function saveTemplateConfigAction(
       data.example = plainTextToLexical(input.example)
     }
 
-    const updated = await payload.update({
-      collection: 'templates',
-      id: templateId,
-      data,
-      user,
-      overrideAccess: false,
-  })
-  revalidatePath('/admin/ops/templates')
-  // As stored: the outline and example come back from Lexical trimmed, and the
-  // lists without their blank lines, which the editor must show.
-  return { dropped, updatedAt: updated.updatedAt, template: toTemplateDTO(updated) }
+    const updated = await withPayloadTransaction(payload, user, async (tx) => {
+      await lockEditorRevision(tx, 'templates', templateId, openedAt)
+      return payload.update({
+        req: tx.req,
+        collection: 'templates',
+        id: templateId,
+        data,
+        user,
+        overrideAccess: false,
+      })
+    })
+    revalidatePath('/admin/ops/templates')
+    // As stored: the outline and example come back from Lexical trimmed, and the
+    // lists without their blank lines, which the editor must show.
+    return { dropped, updatedAt: updated.updatedAt, template: toTemplateDTO(updated) }
   })
 }
 

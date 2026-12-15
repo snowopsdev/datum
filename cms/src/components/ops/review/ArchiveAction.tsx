@@ -1,7 +1,5 @@
 'use client'
 
-import React from 'react'
-
 import { unwrap } from '../actionResult'
 import { archiveArticleAction, unarchiveArticleAction } from '../actions'
 import type { ReviewAction } from './useReviewAction'

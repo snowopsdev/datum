@@ -294,6 +294,7 @@ it('trait acceptance opens an editor and is recorded only after a changed bounda
           : t,
       ),
     },
+    voice.updatedAt,
     row.id,
   )
   expect(

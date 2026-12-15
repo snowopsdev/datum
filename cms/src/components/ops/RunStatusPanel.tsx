@@ -1,13 +1,11 @@
 'use client'
 
-import React from 'react'
-
-import type { RunStatusDTO } from './boardTypes'
+import { runOutcome, type RunSummaryDTO } from './boardTypes'
 import './ops.css'
 
-type Props = { initial: RunStatusDTO | null }
+type Props = { initial: RunSummaryDTO | null }
 
-const STATUS_COPY: Record<RunStatusDTO['status'], string> = {
+const STATUS_COPY: Record<RunSummaryDTO['status'], string> = {
   queued: 'Queued',
   running: 'Running',
   succeeded: 'Finished',
@@ -28,9 +26,6 @@ export function RunStatusPanel({ initial }: Props) {
 
   if (!run) return null
 
-  const moved = Object.entries(run.finalStatuses)
-  const total = moved.reduce((sum, [, n]) => sum + n, 0)
-
   return (
     <section
       className={`datum-ops__runstatus datum-ops__runstatus--${run.status}`}
@@ -42,31 +37,25 @@ export function RunStatusPanel({ initial }: Props) {
         </span>
         <strong>Last run</strong>
         <span className="datum-ops__hint">
-          {run.mode === 'live' ? 'live providers' : 'mock mode'} · started {run.startedLabel}
+          {run.mode === 'live' ? 'live providers' : 'mock mode'} ·{' '}
+          {run.status === 'queued' ? 'queued' : 'started'} {run.startedLabel}
           {run.articleCount > 0
             ? ` · ${run.articleCount} article${run.articleCount === 1 ? '' : 's'}`
             : ''}
         </span>
       </div>
 
-      {active ? (
-        <p className="datum-ops__hint">
-          Working through research, writing, QA and scoring. A live run takes a few minutes per
-          article. This updates itself — you do not need to refresh.
-        </p>
-      ) : total > 0 ? (
-        <p className="datum-ops__hint">
-          Moved {total} article{total === 1 ? '' : 's'} to{' '}
-          {moved.map(([status, n]) => `${n} ${status.replace(/_/g, ' ')}`).join(', ')}.
-        </p>
-      ) : (
-        <p className="datum-ops__hint">Nothing moved.</p>
-      )}
+      <p className="datum-ops__hint">
+        {active
+          ? 'This page updates automatically. Research stops for you to approve the brief before writing starts.'
+          : runOutcome(run.finalStatuses)}
+      </p>
 
       {run.failures.length > 0 ? (
         <div className="datum-ops__runstatus-fails">
           <p className="datum-ops__eyebrow">
-            {run.failures.length} article{run.failures.length === 1 ? '' : 's'} could not be advanced
+            {run.failures.length} article{run.failures.length === 1 ? '' : 's'} could not be
+            advanced
           </p>
           <ul>
             {run.failures.map((f, i) => (
@@ -76,9 +65,9 @@ export function RunStatusPanel({ initial }: Props) {
             ))}
           </ul>
           <p className="datum-ops__hint">
-            These kept their place on the content list, so starting another run retries them. A research
-            failure usually means the keyword has no search results to compare against — try a
-            broader one.
+            These kept their place on the content list, so starting another run retries them. A
+            research failure usually means the keyword has no search results to compare against —
+            try a broader one.
           </p>
         </div>
       ) : run.errorSummary ? (

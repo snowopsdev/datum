@@ -3,7 +3,7 @@
 import type { TextFieldClientProps, Validate } from 'payload'
 
 import { FieldError, FieldLabel, useField } from '@payloadcms/ui'
-import React, { useCallback, useState } from 'react'
+import { useCallback, useState } from 'react'
 
 import './ops.css'
 

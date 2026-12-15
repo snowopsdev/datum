@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { storedBriefAngleOptions } from '../../../../../../pipeline/src/brief'
 
 import { BriefEditor, type BriefIcpOption } from '../../BriefEditor'

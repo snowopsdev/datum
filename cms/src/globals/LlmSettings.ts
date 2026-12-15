@@ -20,7 +20,7 @@ const modelField = (
   options: [...LLM_MODEL_OPTIONS],
   admin: {
     description: `${purpose} Leave blank to use ${envVar} from the environment, or ${fallback}.`,
-    isClearable: true,
+    isClearable: true,components:{Field:'/components/ops/SettingsSelect#SettingsSelect'},
   },
 })
 

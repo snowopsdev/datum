@@ -1,7 +1,7 @@
 import type { Payload } from 'payload'
 
-import { stageKpis } from '../../cms/src/lib/opsKpis'
-import type { Article, CostLog, InformationGainRun } from '../../cms/src/payload-types'
+import { loadCostLedger } from '../../cms/src/lib/reportQueries'
+import type { Article, InformationGainRun } from '../../cms/src/payload-types'
 import { decideQualitative, type NotTraitViolation } from './qa/verdicts'
 
 type ReportArticle = Pick<
@@ -30,7 +30,9 @@ function violationsOf(article: ReportArticle): ViolationLike[] {
  * model marked `passed` still fails the draft when it quoted a "what we are NOT"
  * breach, so the stored `passed` flag alone overstates the pass rate.
  */
-function qualitativePassed(qa: NonNullable<ReportArticle['qaResults']>['qualitativeReview']): boolean {
+function qualitativePassed(
+  qa: NonNullable<ReportArticle['qaResults']>['qualitativeReview'],
+): boolean {
   const review = qa ?? {}
   return decideQualitative({
     passed: review.passed === true,
@@ -46,12 +48,6 @@ function qualitativePassed(qa: NonNullable<ReportArticle['qaResults']>['qualitat
 function templateNameOf(article: ReportArticle): string {
   if (article.template && typeof article.template === 'object') return article.template.name
   return '(no template)'
-}
-
-function articleIdOf(row: Pick<CostLog, 'article'>): number | null {
-  if (typeof row.article === 'number') return row.article
-  if (row.article && typeof row.article === 'object') return row.article.id
-  return null
 }
 
 const usd = (n: number): string => `$${n.toFixed(4)}`
@@ -129,7 +125,7 @@ export async function printReport(payload: Payload, period: ReportPeriod): Promi
   const periodStart = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000)
 
   // Independent reads, so they go together.
-  const [{ docs: articles }, { docs: allCostRows }] = await Promise.all([
+  const [{ docs: articles }, costs] = await Promise.all([
     payload.find({
       collection: 'articles',
       select: {
@@ -146,22 +142,8 @@ export async function printReport(payload: Payload, period: ReportPeriod): Promi
       depth: 1,
       sort: 'createdAt',
     }),
-    payload.find({
-      collection: 'cost-log',
-      select: {
-        article: true,
-        stage: true,
-        model: true,
-        costUsd: true,
-        createdAt: true,
-        inputTokens: true,
-        outputTokens: true,
-      },
-      pagination: false,
-      depth: 0,
-    }),
+    loadCostLedger(payload.db, periodStart.toISOString()),
   ])
-  const costRows = allCostRows.filter((r) => r.createdAt >= periodStart.toISOString())
 
   const lines: string[] = []
   lines.push('PIPELINE REPORT')
@@ -244,49 +226,42 @@ export async function printReport(payload: Payload, period: ReportPeriod): Promi
   }
 
   // ---- Spend ----
-  const totalSpend = costRows.reduce((sum, r) => sum + (r.costUsd ?? 0), 0)
-  const perStage = stageKpis(costRows)
-  const byModel = new Map<string, number>()
-  for (const row of costRows) {
-    byModel.set(
-      row.model ?? '(unknown)',
-      (byModel.get(row.model ?? '(unknown)') ?? 0) + (row.costUsd ?? 0),
-    )
-  }
+  const { aggregate, allTimeSpend, publishedSpend, workspaceSpend } = costs
   lines.push('')
-  lines.push(`== Spend (${costRows.length} cost-log row(s) in period) ==`)
-  lines.push(`total: ${usd(totalSpend)}`)
+  lines.push(`== Spend (${aggregate.rowCount} cost-log row(s) in period) ==`)
+  lines.push(`total: ${usd(aggregate.totalUsd)}`)
+  if (costs.mockCalls)
+    lines.push(
+      `simulated usage excluded: ${usd(costs.simulatedUsd)} (${costs.mockCalls} mock calls)`,
+    )
   lines.push('by stage:')
-  for (const s of perStage) lines.push(`  ${s.stage}: ${usd(s.costUsd)}`)
+  for (const row of aggregate.byStage) lines.push(`  ${row.label}: ${usd(row.usd)}`)
   lines.push('by model:')
-  for (const [model, spend] of byModel) lines.push(`  ${model}: ${usd(spend)}`)
+  for (const row of aggregate.byModel) lines.push(`  ${row.label}: ${usd(row.usd)}`)
 
   // ---- Published economics ----
-  // Computed over all-time cost rows: dividing period-scoped spend by the
-  // lifetime published count would understate cost per article.
-  const published = articles.filter((a) => a.status === 'published')
-  const publishedIds = new Set(published.map((a) => a.id))
-  const sumCost = (rows: typeof allCostRows) => rows.reduce((sum, r) => sum + (r.costUsd ?? 0), 0)
-  // A row with no article (topic discovery, workspace setup) was never spent on
-  // an article, so it is neither published spend nor waste.
-  const articleRows = allCostRows.filter((r) => articleIdOf(r) !== null)
-  const workspaceSpend = sumCost(allCostRows) - sumCost(articleRows)
-  const allTimeSpend = sumCost(articleRows)
-  const publishedSpend = sumCost(articleRows.filter((r) => publishedIds.has(articleIdOf(r)!)))
+  const { publishedCount } = costs
   lines.push('')
   lines.push('== Published (all-time) ==')
-  lines.push(`published articles: ${published.length}, spend on them: ${usd(publishedSpend)}`)
+  lines.push(`published articles: ${publishedCount}, spend on them: ${usd(publishedSpend)}`)
   lines.push(
-    `cost per published article: ${published.length > 0 ? usd(publishedSpend / published.length) : 'n/a'}`,
+    `cost per published article: ${publishedCount > 0 ? usd(publishedSpend / publishedCount) : 'n/a'}`,
   )
-  const waste = allTimeSpend - publishedSpend
+  const unpublished = costs.unpublishedSpend
   lines.push(
-    `waste (spend on unpublished articles): ${usd(waste)}${
+    `other article spend (including archived articles): ${usd(unpublished)}${
       allTimeSpend > 0
-        ? ` (${((waste / allTimeSpend) * 100).toFixed(1)}% of all-time article spend)`
+        ? ` (${((unpublished / allTimeSpend) * 100).toFixed(1)}% of all-time article spend)`
         : ''
     }`,
   )
+  lines.push(
+    `unarchived: ${usd(unpublished - costs.archivedSpend)}, archived: ${usd(costs.archivedSpend)}`,
+  )
+  if (costs.simulatedPublished || costs.simulatedUnpublished)
+    lines.push(
+      `simulated estimates (all-time): published ${usd(costs.simulatedPublished)}, unpublished ${usd(costs.simulatedUnpublished)}`,
+    )
   if (workspaceSpend > 0) {
     lines.push(`workspace spend (not tied to an article): ${usd(workspaceSpend)}`)
   }

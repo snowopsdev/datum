@@ -1,19 +1,23 @@
 import type { PayloadRequest, Where } from 'payload'
 
-import { activeRunArticleIds } from '../../lib/activeRuns'
+import { activeRunArticleIds, loadActiveRuns } from '../../lib/activeRuns'
 import { ARTICLE_STATUSES, STATUS_META } from '../../lib/articleStatusMeta'
 import type { BoardArticle } from './articleStatus'
 import { isStalled } from './articleStatus'
 
-export type ContentFilter = 'you' | 'working' | 'done' | 'all' | 'archived'
-const CONTENT_FILTERS: readonly ContentFilter[] = ['you', 'working', 'done', 'all', 'archived']
-/** Shared so the tab strip, the URL and the query cannot disagree on what a filter is. */
-export function isContentFilter(value: unknown): value is ContentFilter {
-  return typeof value === 'string' && (CONTENT_FILTERS as readonly string[]).includes(value)
-}
+import { type ContentFilter, isContentFilter, type RunSummaryDTO } from './boardTypes'
+import { currentRun, runSummary } from './latestRun'
+
 export type ContentRow = Pick<
   BoardArticle,
-  'id' | 'title' | 'keyword' | 'status' | 'templateName' | 'totalCostUsd' | 'updatedAt'
+  | 'id'
+  | 'title'
+  | 'keyword'
+  | 'status'
+  | 'templateName'
+  | 'totalCostUsd'
+  | 'pipelineMode'
+  | 'updatedAt'
 > & {
   /**
    * A run would advance this piece, and no run is. It belongs under "Needs
@@ -24,6 +28,7 @@ export type ContentRow = Pick<
   archived: boolean
 }
 export type ContentPage = {
+  latestRun: RunSummaryDTO | null
   articles: ContentRow[]
   counts: Record<ContentFilter, number>
   filter: ContentFilter
@@ -83,27 +88,31 @@ export async function loadContentPage(
   // Resolved once for the whole page: the tab counts, the `where` behind the
   // visible rows, and each row's own `stalled` flag are three views of the
   // same fact and must not be answered by three separate queries.
-  const activeRunIds = await activeRunArticleIds(req.payload, req.user)
+  const runs = await loadActiveRuns(req.payload, req.user)
+  const activeRunIds = activeRunArticleIds(runs)
   const activeIds = [...activeRunIds]
   const filters = ['you', 'working', 'done'] as const
-  const totals = await Promise.all([
-    ...filters.map((filter) =>
-      // Nothing is on a run: "In progress" is empty without asking.
-      filter === 'working' && activeIds.length === 0
-        ? { totalDocs: 0 }
-        : req.payload.count({
-            collection: 'articles',
-            user: req.user,
-            overrideAccess: false,
-            where: { and: [active, whereForFilter(filter, activeIds)] },
-          }),
-    ),
-    req.payload.count({
-      collection: 'articles',
-      user: req.user,
-      overrideAccess: false,
-      where: archivedOnly,
-    }),
+  const [run, totals] = await Promise.all([
+    currentRun(req.payload, req.user, runs).catch(() => null),
+    Promise.all([
+      ...filters.map((filter) =>
+        // Nothing is on a run: "In progress" is empty without asking.
+        filter === 'working' && activeIds.length === 0
+          ? { totalDocs: 0 }
+          : req.payload.count({
+              collection: 'articles',
+              user: req.user,
+              overrideAccess: false,
+              where: { and: [active, whereForFilter(filter, activeIds)] },
+            }),
+      ),
+      req.payload.count({
+        collection: 'articles',
+        user: req.user,
+        overrideAccess: false,
+        where: archivedOnly,
+      }),
+    ]),
   ])
   const counts = {
     you: totals[0].totalDocs,
@@ -149,6 +158,7 @@ export async function loadContentPage(
         status: true,
         template: true,
         totalCostUsd: true,
+        pipelineMode: true,
         updatedAt: true,
       },
       populate: { templates: { name: true } },
@@ -159,6 +169,7 @@ export async function loadContentPage(
     result = await findPage(page)
   }
   return {
+    latestRun: run ? runSummary(run) : null,
     counts,
     filter,
     q,
@@ -176,6 +187,7 @@ export async function loadContentPage(
       // button that flag puts on the row would be refused if pressed.
       stalled: doc.archived !== true && isStalled(doc.status, activeRunIds.has(doc.id)),
       totalCostUsd: doc.totalCostUsd ?? null,
+      pipelineMode: doc.pipelineMode,
       updatedAt: doc.updatedAt,
       templateName: typeof doc.template === 'object' && doc.template ? doc.template.name : null,
     })),

@@ -29,10 +29,13 @@ const setupMock = vi.fn(async () => ({
   readiness,
   templates: [],
   icps: ICPS,
-  latestRun: null,
 }))
 
 vi.mock('next/headers', () => ({ headers: vi.fn(async () => new Headers()) }))
+vi.mock('@/lib/payloadTransaction', () => ({
+  withPayloadTransaction: (payload: unknown, user: unknown, work: (tx: unknown) => unknown) =>
+    work({ req: { payload, user }, db: { execute: vi.fn() } }),
+}))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('payload', async (importOriginal) => {
   const actual = await importOriginal<typeof import('payload')>()
@@ -265,14 +268,30 @@ describe('approveBriefAction', () => {
     expect(createRunMock).toHaveBeenCalledTimes(1)
   })
 
-  it('reports a research run that still lists the piece instead of promising writing', async () => {
+  it('leaves a sample brief untouched after switching to live providers', async () => {
+    readiness = { ...freshReadiness(), mode: 'live' }
+    findByIDMock.mockResolvedValue(atBrief({ pipelineMode: 'mock' }))
+    const result = await approveBriefAction(1, edits, { confirmLiveCost: true })
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('different provider mode') })
+    expect(updateMock).not.toHaveBeenCalled()
+    expect(createRunMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses a stale approval before writing or queuing', async () => {
+    findByIDMock.mockResolvedValue(atBrief({ updatedAt: '2026-01-01T10:05:00.000Z' }))
+    const result = await approveBriefAction(1, edits, { loadedUpdatedAt: LOADED })
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('Reload') })
+    expect(updateMock).not.toHaveBeenCalled()
+    expect(createRunMock).not.toHaveBeenCalled()
+  })
+
+  it('asks for a retry when the research run still lists the piece', async () => {
     findByIDMock.mockResolvedValue(atBrief())
     createRunMock.mockRejectedValueOnce(new ArticleInActiveRunError('research-run', 1))
     const result = await approveBriefAction(1, edits)
     expect(result).toEqual({
-      ok: true,
-      message:
-        'Brief approved. The research run has not finished yet — run the next stage once it has.',
+      ok: false,
+      error: 'Research is still finishing. Approve the brief again when the run finishes.',
     })
   })
 

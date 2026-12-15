@@ -1,7 +1,5 @@
 'use client'
 
-import React from 'react'
-
 import { STATUS_META } from '../../../../lib/articleStatusMeta'
 import { unwrap } from '../../actionResult'
 import { unarchiveArticleAction } from '../../actions'

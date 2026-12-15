@@ -1,3 +1,4 @@
+import { NULL_QA_RESULTS } from '../../../cms/src/lib/articleReset'
 import { mapWithConcurrency } from '../corpus/concurrency'
 import { sumArticleCost } from '../costs'
 import { bannedWordsOf, brandVoiceToPrompt } from '../brandVoice'
@@ -57,9 +58,9 @@ const POSITIONING_SHAPE =
  * the reviewer fails a draft for doing what the editor asked.
  */
 const BRIEF_SHAPE =
-  ' Judge the draft against the approved brief too. Where the editor\'s direction conflicts with the ' +
-  'template dos and don\'ts, the editor wins: never fail a draft for following it. A draft written to a ' +
-  'different angle or reader than the brief names, or that ignores the editor\'s direction, fails.'
+  " Judge the draft against the approved brief too. Where the editor's direction conflicts with the " +
+  "template dos and don'ts, the editor wins: never fail a draft for following it. A draft written to a " +
+  "different angle or reader than the brief names, or that ignores the editor's direction, fails."
 
 /** The writer's company-mentions rule, enforced by the reviewer that can read it. */
 const COMPANY_MENTIONS_SHAPE =
@@ -141,6 +142,20 @@ export const qaStage: Stage = {
       bodyText,
       headings,
     })
+
+    if (!bodyText.trim()) {
+      return {
+        status: 'needs_revision',
+        data: {
+          qaResults: {
+            ...NULL_QA_RESULTS,
+            structural: { passed: false, violations: [{ code: 'EMPTY_BODY' }, ...violations] },
+          },
+          qaModels: null,
+          totalCostUsd: await sumArticleCost(ctx.payload, article.id, ctx.mode),
+        },
+      }
+    }
 
     // Markdown, not plain text, for the qualitative reviewer: templates state
     // structural rules ("each item name belongs in an H2") and plain text drops
@@ -277,14 +292,16 @@ export const qaStage: Stage = {
     // reviewer's regenerate action, from `qaFailures`, and nothing else may
     // touch it without the two racing. `qaFailures` reads these notes, so the
     // next generate prompt still sees them verbatim.
-    const revisionLines = evidence.passed ? '' : evidenceRevisionNotes(evidenceFindings, evidencePolicy)
+    const revisionLines = evidence.passed
+      ? ''
+      : evidenceRevisionNotes(evidenceFindings, evidencePolicy)
     const evidenceNotes = [evidenceVerdict.notes, revisionLines]
       .filter((part) => part.trim().length > 0)
       .join('\n\n')
 
     // Sum after the QA calls so this article's own factCheck/qualitativeReview
     // rows are included in its total.
-    const totalCostUsd = await sumArticleCost(ctx.payload, article.id)
+    const totalCostUsd = await sumArticleCost(ctx.payload, article.id, ctx.mode)
 
     const structuralPassed = violations.length === 0
     const allPassed =

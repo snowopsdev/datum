@@ -9,7 +9,7 @@ import type {
 import {
   ARTICLE_STATUSES,
   CONTENT_STAGES,
-  PIPELINE_STAGE_LABEL,
+  isRunnableStatus,
   STATUS_META,
 } from '../../lib/articleStatusMeta'
 import type {
@@ -26,50 +26,17 @@ import type { Article, InformationGainRun } from '../../payload-types'
 // (`lib/articleStatusMeta.ts`) consumed by the collection, this module, and
 // the pipeline. These re-exports keep this module the ops UI's single import
 // for status vocabulary, as it was before the table existed.
-export { ARTICLE_STATUSES, CONTENT_STAGES, STATUS_META }
+export { ARTICLE_STATUSES, CONTENT_STAGES, isRunnableStatus, STATUS_META }
 export type { ArticleStatus, ColumnOwner, ContentStage, RunnableStatus }
 
-/**
- * The statuses a pipeline stage waits on, named after the stage that picks
- * each up. Derived from the table's `pickupStage` column, and the registry
- * `isRunnableStatus` answers from. Use `NEXT_STAGE_VERB_FOR_STATUS` for copy
- * that has to read as a sentence.
- *
- * A single run walks all four stages in order, so an article that starts at
- * `topic_selected` normally comes out the far end scored. The middle three only
- * persist when a run stopped part-way — which is exactly why the board has to
- * name them rather than leave a card sitting in a column with no explanation.
- */
-export const NEXT_STAGE_FOR_STATUS = Object.fromEntries(
-  ARTICLE_STATUSES.flatMap((status) => {
-    const { pickupStage } = STATUS_META[status]
-    return pickupStage ? [[status, PIPELINE_STAGE_LABEL[pickupStage]]] : []
-  }),
-) as Record<RunnableStatus, string>
-
-/** Whether starting a run would actually move this article. */
-export function isRunnableStatus(status: string): status is RunnableStatus {
-  return Object.hasOwn(NEXT_STAGE_FOR_STATUS, status)
-}
-
-/**
- * What a run will *do* to this piece, as a verb phrase that finishes the
- * sentence "Datum will … on the next run."
- *
- * `PIPELINE_STAGE_LABEL` names the stages ("QA checks", "Information-gain
- * scoring") for column headings and status pills, and reads as nonsense in a
- * sentence — "Datum will Information-gain scoring this piece". These are the
- * same four stages said as actions, so the run panel can tell an operator what
- * pressing the button does in one readable line.
- */
-export const NEXT_STAGE_VERB: Record<PipelineStageName, string> = {
+/** Verb phrases completing "Datum will … on the next run." */
+const NEXT_STAGE_VERB: Record<PipelineStageName, string> = {
   research: 'research what already ranks',
   generate: 'write the draft',
   qa: 'run the checks',
   informationGain: 'score information gain',
 }
 
-/** `NEXT_STAGE_VERB` resolved per status, the way `NEXT_STAGE_FOR_STATUS` is. */
 export const NEXT_STAGE_VERB_FOR_STATUS = Object.fromEntries(
   ARTICLE_STATUSES.flatMap((status) => {
     const { pickupStage } = STATUS_META[status]
@@ -144,6 +111,7 @@ export function stageOf(status: string): StageInfo {
 export type BoardArticle = {
   id: number
   title: string | null
+  pipelineMode?: Article['pipelineMode']
   keyword: string
   status: ArticleStatus
   /** The public path's last segment, once one has been generated. */
@@ -239,6 +207,7 @@ export function toBoardArticle(doc: Article): BoardArticle {
     id: doc.id,
     title: doc.title ?? null,
     keyword: doc.keyword,
+    pipelineMode: doc.pipelineMode,
     status: doc.status,
     slug: doc.slug ?? null,
     publishedAt: doc.publishedAt ?? null,
@@ -392,6 +361,13 @@ export function describeViolation(raw: unknown): QaFailure | null {
         fix: `Rewrite the meta description to ${limit ?? 'the limit'} characters or fewer.`,
       }
     }
+    case 'EMPTY_BODY':
+      return {
+        check: 'structural',
+        code,
+        what: 'The draft has no readable body. Fact, quality and evidence checks were skipped.',
+        fix: 'Add article text and run the full QA checks again.',
+      }
     case 'HEADING_STRUCTURE': {
       const problem = vStr(v.problem) ?? ''
       const heading = vStr(v.heading)

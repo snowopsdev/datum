@@ -2,7 +2,6 @@ import { DefaultTemplate } from '@payloadcms/next/templates'
 import { Gutter } from '@payloadcms/ui'
 import { notFound, redirect } from 'next/navigation'
 import type { AdminViewServerProps } from 'payload'
-import React from 'react'
 
 import { icpCompletenessProblems, icpContentOf } from '../../lib/tenant/icp'
 import { formatAuditTimestamp } from './articleStatus'

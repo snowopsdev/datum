@@ -5,6 +5,13 @@
  * functions — the same reason `topicDiscoveryTypes.ts` exists.
  */
 
+import {
+  isRunnableStatus,
+  PIPELINE_STAGE_NAMES,
+  type PipelineStageName,
+  STATUS_META,
+} from '../../lib/articleStatusMeta'
+
 export type RunFailureDTO = {
   articleId: number
   keyword: string
@@ -19,23 +26,12 @@ export type RunArticleDTO = {
   status: string
 }
 
-/**
- * How far through the pipeline each status is.
- *
- * A run walks research → generate → qa → informationGain, so an article's
- * status *is* its progress. Nothing tracks a stage counter on the run row, and
- * nothing needs to: the articles already say where they got to.
- */
-export const STAGE_PROGRESS: Record<string, { step: number; label: string }> = {
-  topic_selected: { step: 0, label: 'Researching' },
-  // The run ends here on purpose; the bar should say it is waiting on a person.
-  brief_review: { step: 1, label: 'Waiting for your brief' },
-  researched: { step: 1, label: 'Writing the draft' },
-  drafted: { step: 2, label: 'Running QA checks' },
-  qa_passed: { step: 3, label: 'Scoring information gain' },
+const STAGE_LABELS: Record<PipelineStageName, string> = {
+  research: 'Researching',
+  generate: 'Writing the draft',
+  qa: 'Running QA checks',
+  informationGain: 'Scoring information gain',
 }
-
-export const TOTAL_STAGES = 4
 
 /**
  * What each LLM call is for, in words.
@@ -91,27 +87,66 @@ export function otherActiveRuns(run: Pick<RunStatusDTO, 'runId' | 'activeRunIds'
   return run.activeRunIds.filter((id) => id !== run.runId).length
 }
 
-/** Mean completion across a run's articles, 0–1. Settled articles count as done. */
-export function runProgress(articles: RunArticleDTO[]): number {
-  if (articles.length === 0) return 0
-  const total = articles.reduce(
-    (sum, a) => sum + (STAGE_PROGRESS[a.status]?.step ?? TOTAL_STAGES),
-    0,
-  )
-  return Math.min(1, total / (articles.length * TOTAL_STAGES))
+/**
+ * Stages run in order, so show the earliest unfinished stage. A brief waiting
+ * on approval is done for this run and must not hide other pieces being written.
+ */
+export function runProgress(articles: RunArticleDTO[]) {
+  const count = PIPELINE_STAGE_NAMES.length
+  let earliest: number = count
+  let current: RunArticleDTO | undefined
+  let completed = 0
+  for (const article of articles) {
+    const { status } = article
+    const step = isRunnableStatus(status)
+      ? PIPELINE_STAGE_NAMES.indexOf(STATUS_META[status].pickupStage)
+      : count
+    completed += step
+    if (step < earliest) {
+      earliest = step
+      current = article
+    }
+  }
+  return {
+    current,
+    label: current
+      ? STAGE_LABELS[PIPELINE_STAGE_NAMES[earliest]]
+      : articles.length
+        ? 'Finishing up'
+        : 'Starting',
+    fraction: articles.length ? completed / (articles.length * count) : 0,
+  }
 }
 
-export type RunStatusDTO = {
-  runId: string
+/** The global bar and the content page describe the same outcome. */
+export function runOutcome(statuses: Record<string, number>): string {
+  const results = Object.entries(statuses)
+    .filter(([, count]) => count > 0)
+    .map(([status, count]) => {
+      if (status === 'brief_review')
+        return `${count} brief${count === 1 ? '' : 's'} ready to review`
+      return `${count} ${status.replace(/_/g, ' ')}`
+    })
+  return results.join(' · ') || 'Nothing moved'
+}
+
+export type RunSummaryDTO = {
   status: 'queued' | 'running' | 'succeeded' | 'failed'
   mode: 'mock' | 'live'
-  source: string
   startedLabel: string
+  articleCount: number
+  /** `{ verified: 2, needs_revision: 1 }` — what the run actually achieved. */
+  finalStatuses: Record<string, number>
+  failures: RunFailureDTO[]
+  errorSummary: string | null
+}
+
+export type RunStatusDTO = RunSummaryDTO & {
+  runId: string
   /** When the run row was created, so the bar can tell an old run from the one just queued. */
   createdAtIso: string
   /** ISO, so the bar can tick an elapsed counter rather than a fixed string. */
   startedAtIso: string | null
-  articleCount: number
   /** Populated while a run is in flight; empty once it has settled. */
   articles: RunArticleDTO[]
   /** When it actually finished — the bar lingers from this, not from page load. */
@@ -124,10 +159,6 @@ export type RunStatusDTO = {
    * the page when any of them settles.
    */
   activeRunIds: string[]
-  /** `{ verified: 2, needs_revision: 1 }` — what the run actually achieved. */
-  finalStatuses: Record<string, number>
-  failures: RunFailureDTO[]
-  errorSummary: string | null
 }
 
 /**
@@ -150,4 +181,12 @@ export function toRunFailures(raw: unknown): RunFailureDTO[] {
       },
     ]
   })
+}
+
+/** Tab order, URL validation and query filters use the same list. */
+export const CONTENT_FILTERS = ['you', 'working', 'done', 'all', 'archived'] as const
+export type ContentFilter = (typeof CONTENT_FILTERS)[number]
+
+export function isContentFilter(value: unknown): value is ContentFilter {
+  return typeof value === 'string' && (CONTENT_FILTERS as readonly string[]).includes(value)
 }

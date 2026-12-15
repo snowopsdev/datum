@@ -303,6 +303,43 @@ test.describe('Content ops', () => {
     await expect(page.locator('.datum-runbar')).toBeVisible({ timeout: 3000 })
   })
 
+  test('creating a piece stops at its brief until approval queues writing once', async () => {
+    test.skip(
+      process.env.MOCK_MODE !== 'true',
+      'Exercise the full workflow only with mock providers',
+    )
+    test.setTimeout(60_000)
+    const keyword = `espresso grinder maintenance ${Date.now()}`
+    await page.goto('/admin/ops/new')
+    await expect(page.locator('aside.nav')).toHaveClass(/nav--nav-hydrated/)
+    await page.getByRole('radio', { name: /How-To/i }).click()
+    await page.getByRole('tab', { name: 'I know the keyword' }).click()
+    await page.getByLabel('Keyword the piece should rank for').fill(keyword)
+    await page.getByRole('button', { name: 'Create How-To' }).click()
+    await expect(page).toHaveURL(/\/admin\/ops\/articles\/\d+$/)
+    const id = Number(new URL(page.url()).pathname.split('/').pop())
+    seededIds.push(id)
+    const runs = async () =>
+      (
+        await payload.find({
+          collection: 'pipeline-runs',
+          where: { articles: { in: [id] } },
+          select: { status: true },
+          sort: 'createdAt',
+          depth: 0,
+        })
+      ).docs.map((r) => r.status)
+    await expect.poll(runs, { timeout: 20_000 }).toEqual(['succeeded'])
+    const approve = page.getByRole('button', { name: 'Approve and write' })
+    await expect(approve).toBeVisible({ timeout: 15_000 })
+    // The completion bar stays up for 30 seconds. Approval must be clickable
+    // immediately while it is on screen, even at the end of a long brief.
+    await expect(page.locator('.datum-runbar--succeeded')).toBeVisible()
+    await approve.click({ timeout: 5_000 })
+    await expect(approve).toHaveCount(0)
+    await expect.poll(runs, { timeout: 20_000 }).toEqual(['succeeded', 'succeeded'])
+  })
+
   test('reports page shows the pipeline runs panel', async () => {
     await page.goto('/admin/ops/reports')
     await expect(page.getByRole('heading', { name: 'Pipeline runs' })).toBeVisible()

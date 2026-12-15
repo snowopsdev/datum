@@ -81,7 +81,7 @@ async function cachedClaims(
     const { docs } = await ctx.payload.find({
       collection: 'corpus-snapshots',
       select: { internalCorpus: true, baselineClaims: true },
-      where: { 'internalCorpus.article': { equals: doc.id } },
+      where: { mode: { equals: ctx.mode }, 'internalCorpus.article': { equals: doc.id } },
       sort: '-capturedAt',
       limit: CACHE_LOOKBACK,
       depth: 0,

@@ -9,7 +9,6 @@ import { errorMessage } from '../../lib/errorMessage'
 import { loadWorkspaceSetup } from '../../lib/loadWorkspaceReadiness'
 import { gateRunReadiness, queueRunForArticles } from '../../lib/queueRunForArticles'
 
-import type { Article } from '../../payload-types'
 import type { RunStatusDTO } from './boardTypes'
 import { loadLatestRun } from './latestRun'
 
@@ -50,11 +49,14 @@ export async function runSelectedArticlesAction(input: {
       pagination: false,
       limit: ids.length,
       depth: 0,
+      user,
+      overrideAccess: false,
       // Exactly what `queueRunForArticles` reads from each article; keep the two
       // in step. The rest of an article (research, draft, scorecards) is large.
-      select: { status: true, archived: true, template: true },
+      select: { status: true, archived: true, template: true, pipelineMode: true },
     })
-    const { runId } = await queueRunForArticles(payload, user, docs as Article[], readiness)
+    if (docs.length !== ids.length) return { ok: false, error: 'Those articles no longer exist.' }
+    const { runId } = await queueRunForArticles(payload, user, docs, readiness)
     return {
       ok: true,
       message: `Started a run for ${plural(docs.length, 'article')}. Progress shows in the run bar.`,
@@ -95,6 +97,8 @@ export async function removeTopicsAction(articleIds: number[]): Promise<BoardAct
       pagination: false,
       limit: ids.length,
       depth: 0,
+      user,
+      overrideAccess: false,
       select: { status: true, keyword: true },
     })
     const started = docs.filter((doc) => doc.status !== 'topic_selected')
@@ -104,7 +108,7 @@ export async function removeTopicsAction(articleIds: number[]): Promise<BoardAct
         error: `${plural(started.length, 'article')} has already been worked on and cannot be removed here. Only topics that have not started are removable.`,
       }
     }
-    if (docs.length === 0) return { ok: false, error: 'Those topics no longer exist.' }
+    if (docs.length !== ids.length) return { ok: false, error: 'Those topics no longer exist.' }
     // Same refusal as `archiveArticleAction`: a topic is in a run from the
     // moment it is created, and an archived article refuses the status write
     // research finishes with, so the research would be paid for and discarded.
@@ -125,6 +129,7 @@ export async function removeTopicsAction(articleIds: number[]): Promise<BoardAct
       await payload.update({
         collection: 'articles',
         id: doc.id,
+        depth: 0,
         data: { archived: true },
         user,
         overrideAccess: false,

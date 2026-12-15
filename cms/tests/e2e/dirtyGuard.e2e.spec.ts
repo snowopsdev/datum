@@ -105,6 +105,7 @@ test.describe('Unsaved-change guard', () => {
     await nav(page).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Leave', exact: true }).click()
     await expect(page).toHaveURL(/\/admin\/ops\/content/)
+    await expect(page.getByRole('heading', { name: 'Content', exact: true })).toBeVisible()
 
     await page.goto('/admin/ops/templates')
     await expect(page.getByText(/Restored the edit you hadn't saved, from \d+ minutes? ago/)).toBeVisible()
@@ -125,6 +126,7 @@ test.describe('Unsaved-change guard', () => {
         .getByRole('button', { name: 'Save and leave' })
         .click()
       await expect(page).toHaveURL(/\/admin\/ops\/content/)
+      await expect(page.getByRole('heading', { name: 'Content', exact: true })).toBeVisible()
 
       await page.goto('/admin/ops/templates')
       await expect(outline(page)).toHaveValue(`${before} saved on the way out`)

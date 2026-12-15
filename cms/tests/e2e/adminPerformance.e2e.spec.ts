@@ -65,7 +65,9 @@ test.beforeAll(async () => {
           {
             type: 'paragraph',
             version: 1,
-            children: [{ type: 'text', version: 1, text: 'Body content so the research block renders.' }],
+            children: [
+              { type: 'text', version: 1, text: 'Body content so the research block renders.' },
+            ],
           },
         ],
       },
@@ -89,6 +91,9 @@ test('content pagination, search, selection, and browser history', async ({ page
   page.on('pageerror', (error) => errors.push(error.message))
   await gotoHydrated(page, `/admin/ops/content?filter=all&q=${marker}&page=1`)
   await expect(page.locator('.datum-content__row')).toHaveCount(50)
+  const firstRow = page.locator('.datum-content__row').first()
+  await expect(firstRow.getByRole('link', { name: 'Assign template' })).toBeVisible()
+  await expect(firstRow.getByRole('button', { name: 'Run' })).toHaveCount(0)
   const checkbox = page.getByRole('checkbox').first()
   await checkbox.check()
   await expect(page.getByText('1 topic selected')).toBeVisible()
@@ -239,4 +244,66 @@ test('no horizontal overflow at 390px on the key screens', async ({ page }) => {
     const w = await page.evaluate(() => document.documentElement.scrollWidth)
     expect(w, path).toBeLessThanOrEqual(390)
   }
+})
+
+test('a template beyond the first 50 opens by ID and refuses a stale tab', async ({ page }) => {
+  test.setTimeout(90_000)
+  const templates: number[] = []
+  const second = await page.context().newPage()
+  try {
+    let name = ''
+    for (let i = 1; i <= 52; i++) {
+      name = `ZZ ${marker} ${String(i).padStart(2, '0')}`
+      const doc = await payload.create({ collection: 'templates', data: { name } })
+      templates.push(doc.id)
+    }
+    const id = templates.at(-1)!
+    const url = `/admin/ops/templates?id=${id}`
+    await gotoHydrated(page, url)
+    await gotoHydrated(second, url)
+    for (const tab of [page, second]) {
+      await expect(tab.locator('.datum-ops__tpl-editor h2')).toContainText(name)
+    }
+    await page.locator('#outline').fill('Saved from A')
+    await second.locator('#outline').fill('Unsaved in B')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByRole('button', { name: /^Saved ·/ })).toBeDisabled()
+    await expect
+      .poll(async () =>
+        JSON.stringify((await payload.findByID({ collection: 'templates', id })).outline),
+      )
+      .toContain('Saved from A')
+    await second.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(second.getByText(/Another editor saved a newer version/).first()).toBeVisible()
+    await expect(second.locator('#outline')).toHaveValue('Unsaved in B')
+    const saved = await payload.findByID({ collection: 'templates', id })
+    expect(JSON.stringify(saved.outline)).toContain('Saved from A')
+    expect(JSON.stringify(saved.outline)).not.toContain('Unsaved in B')
+    await page.goto('/admin/ops/templates?id=1999999999')
+    await expect(page.locator('#outline')).toHaveCount(0)
+  } finally {
+    await second.close()
+    if (templates.length)
+      await payload.delete({ collection: 'templates', where: { id: { in: templates } } })
+  }
+})
+
+test('model settings have unique names and support keyboard selection', async ({ page }) => {
+  await gotoHydrated(page, '/admin/globals/llm-settings')
+  const inputs = page.locator('.datum-setting').getByRole('combobox')
+  await expect(inputs).toHaveCount(11)
+  const names = new Set<string>()
+  for (const control of await inputs.all()) {
+    await expect(control).toHaveAccessibleName(/\S/)
+    names.add(
+      await control.evaluate((el) => (el as HTMLSelectElement).labels?.[0]?.textContent ?? ''),
+    )
+  }
+  expect(names.size).toBe(11)
+  const generate = page.getByRole('combobox', { name: 'Generate', exact: true })
+  await generate.focus()
+  const initial = await generate.inputValue()
+  await generate.press(initial ? 'Home' : 'ArrowDown')
+  await expect(generate).not.toHaveValue(initial)
+  await generate.selectOption(initial)
 })

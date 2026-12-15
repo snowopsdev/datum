@@ -2,16 +2,16 @@ import type { AdminViewServerProps } from 'payload'
 import { DefaultTemplate } from '@payloadcms/next/templates'
 import { Gutter } from '@payloadcms/ui'
 import { notFound, redirect } from 'next/navigation'
-import React from 'react'
 
 import type { InformationGainRun, Template } from '../../payload-types'
 import { activeRunIncludesArticle } from '../../lib/activeRuns'
 import { lexicalBodyToHtml } from '../../lib/lexicalHtml'
 import { loadActiveAudienceOptions } from '../../lib/loadWorkspaceReadiness'
+import { samplePublishingAllowed } from '../../lib/runMode'
 import { modeFromEnv } from '../../lib/workspaceReadiness'
 import { ArticleReview } from './ArticleReview'
-import type { AuditSummary } from './auditTypes'
-import { formatAuditTimestamp, isScheduleExpired, toBoardArticle, toRunView } from './articleStatus'
+import { readAuditPage } from './auditPage'
+import { isScheduleExpired, toBoardArticle, toRunView } from './articleStatus'
 
 export async function ArticleReviewView(props: AdminViewServerProps) {
   const { initPageResult, params, searchParams } = props
@@ -47,13 +47,13 @@ export async function ArticleReviewView(props: AdminViewServerProps) {
     .catch(() => null)
   const user = req.user
   const templatesRead = articleRead.then(async (found) =>
-    found?.status === 'topic_selected'
+    found?.status === 'topic_selected' && !found.archived
       ? (
           await req.payload.find({
             collection: 'templates',
             select: { name: true },
             depth: 0,
-            limit: 50,
+            limit: 0,
             pagination: false,
             sort: 'name',
             user,
@@ -63,57 +63,15 @@ export async function ArticleReviewView(props: AdminViewServerProps) {
       : [],
   )
   const audiences = articleRead.then((found) =>
-    found?.status === 'brief_review' ? loadActiveAudienceOptions(req.payload, user) : [],
+    found?.status === 'brief_review' && !found.archived
+      ? loadActiveAudienceOptions(req.payload, user)
+      : [],
   )
 
-  const [
-    article,
-    templateDocs,
-    { docs: auditDocs },
-    { docs: costDocs },
-    { docs: runDocs },
-    icps,
-    inActiveRun,
-  ] = await Promise.all([
+  const [article, templateDocs, audit, { docs: runDocs }, icps, inActiveRun] = await Promise.all([
     articleRead,
     templatesRead,
-    req.payload.find({
-      collection: 'article-audit',
-      select: {
-        actor: true,
-        actorType: true,
-        createdAt: true,
-        event: true,
-        fromStatus: true,
-        pipelineRunId: true,
-        stage: true,
-        summary: true,
-        toStatus: true,
-      },
-      where: { article: { equals: id } },
-      depth: 0,
-      limit: 100,
-      sort: '-createdAt',
-      user: req.user,
-      overrideAccess: false,
-    }),
-    req.payload.find({
-      collection: 'cost-log',
-      select: {
-        provider: true,
-        model: true,
-        costUsd: true,
-        createdAt: true,
-        pipelineRunId: true,
-        stage: true,
-      },
-      where: { article: { equals: id } },
-      depth: 0,
-      limit: 100,
-      sort: '-createdAt',
-      user: req.user,
-      overrideAccess: false,
-    }),
+    readAuditPage(req.payload, user, id),
     // The latest scorecard for this article. `ArticleReview` cross-checks its
     // id against `article.informationGain.run` before presenting the two as
     // one state, so a run written after the article's summary was cleared (or
@@ -124,7 +82,8 @@ export async function ArticleReviewView(props: AdminViewServerProps) {
       where: { article: { equals: id } },
       depth: 0,
       limit: 1,
-      sort: '-createdAt',
+      pagination: false,
+      sort: ['-createdAt', '-id'],
       user: req.user,
       overrideAccess: false,
     }),
@@ -140,38 +99,6 @@ export async function ArticleReviewView(props: AdminViewServerProps) {
   const latestRun = (runDocs as InformationGainRun[])[0] ?? null
 
   const templates = (templateDocs as Template[]).map((t) => ({ id: t.id, name: t.name }))
-  const auditEntries: AuditSummary[] = [
-    ...auditDocs.map((entry): AuditSummary => ({
-      id: `audit-${entry.id}`,
-      actor: entry.actor,
-      actorType: entry.actorType,
-      createdAt: entry.createdAt,
-      createdAtLabel: formatAuditTimestamp(entry.createdAt),
-      source: { kind: 'audit', recordId: entry.id },
-      event: entry.event,
-      fromStatus: entry.fromStatus ?? null,
-      pipelineRunId: entry.pipelineRunId ?? null,
-      stage: entry.stage ?? null,
-      summary: entry.summary,
-      toStatus: entry.toStatus ?? null,
-    })),
-    ...costDocs.map((entry): AuditSummary => ({
-      id: `cost-${entry.id}`,
-      actor: [entry.provider, entry.model].filter(Boolean).join(' / ') || 'model',
-      actorType: 'pipeline' as const,
-      createdAt: entry.createdAt,
-      createdAtLabel: formatAuditTimestamp(entry.createdAt),
-      costUsd: entry.costUsd ?? 0,
-      source: { kind: 'cost', recordId: entry.id },
-      event: 'model_call_completed',
-      fromStatus: null,
-      pipelineRunId: entry.pipelineRunId,
-      stage: entry.stage ?? null,
-      summary: `${entry.stage ?? 'Model'} call completed`,
-      toStatus: null,
-    })),
-  ].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-
   return (
     <DefaultTemplate
       i18n={req.i18n}
@@ -195,11 +122,13 @@ export async function ArticleReviewView(props: AdminViewServerProps) {
              another. */
           scheduleExpired={isScheduleExpired(article.publishAt ?? null)}
           mode={modeFromEnv(process.env)}
+          allowSamples={samplePublishingAllowed()}
           icps={icps}
           templates={templates}
           editHref={`/admin/collections/articles/${article.id}`}
           bodyHtml={lexicalBodyToHtml(article.body)}
-          auditEntries={auditEntries}
+          auditEntries={audit.entries}
+          auditTotal={audit.total}
           run={latestRun ? toRunView(latestRun) : null}
         />
       </Gutter>

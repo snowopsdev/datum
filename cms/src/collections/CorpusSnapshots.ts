@@ -25,6 +25,7 @@ export const CorpusSnapshots: CollectionConfig = {
   },
   timestamps: true,
   fields: [
+    { name: 'mode', type: 'select', options: ['mock', 'live'], admin: { readOnly: true } },
     {
       name: 'keyword',
       type: 'text',

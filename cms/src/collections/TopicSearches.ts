@@ -1,7 +1,7 @@
 import type { CollectionConfig } from 'payload'
 
 /**
- * Cached Ahrefs keyword lookups, one row per (seed, country).
+ * Cached Ahrefs keyword lookups, one row per (seed, country, mode).
  *
  * Every discovery search spends Ahrefs API units, and the results barely move
  * week to week — so re-running the same seed because somebody switched screens
@@ -27,9 +27,10 @@ export const TopicSearches: CollectionConfig = {
   },
   timestamps: true,
   fields: [
-    {name:'relevance',type:'json'},
-    {name:'relevanceFingerprint',type:'text'},
-    {name:'relevanceModel',type:'text'},
+    { name: 'mode', type: 'select', options: ['mock', 'live'], admin: { readOnly: true } },
+    { name: 'relevance', type: 'json' },
+    { name: 'relevanceFingerprint', type: 'text' },
+    { name: 'relevanceModel', type: 'text' },
     {
       name: 'seed',
       type: 'text',

@@ -1,3 +1,4 @@
+import { articleCostWhere } from '../costs'
 /**
  * The information-gain stage: does this draft actually add anything the pages
  * already ranking for its keyword do not say?
@@ -109,7 +110,7 @@ async function resolveSnapshot(
       baselineClaims: true,
       pages: { url: true, domain: true, position: true, domainRating: true },
     },
-    where: { id: { equals: snapshotId } },
+    where: { id: { equals: snapshotId }, mode: { equals: ctx.mode } },
     limit: 1,
     depth: 0,
     overrideAccess: true,
@@ -311,7 +312,7 @@ async function sumCosts(
 ): Promise<{ costUsd: number; totalCostUsd: number }> {
   const { docs } = await ctx.payload.find({
     collection: 'cost-log',
-    where: { article: { equals: articleId } },
+    where: articleCostWhere(articleId, ctx.mode),
     select: { costUsd: true, pipelineRunId: true, stage: true },
     pagination: false,
     depth: 0,

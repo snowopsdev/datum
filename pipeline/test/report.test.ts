@@ -15,15 +15,19 @@ interface FakeArticle {
   qaResults?: Record<string, unknown>
 }
 
-/**
- * A Payload stand-in for `printReport`: it only ever calls `find` on three
- * collections, so the report can be exercised without a database.
- */
+/** The Postgres queries themselves are exercised against a migrated database in CMS integration tests. */
 function fakePayload(articles: FakeArticle[], runs: { id: number; reasons: unknown }[]): Payload {
+  const results = [
+    { rows: [] }, // No stage/model groups for this period.
+    { rows: [{ workspace: '0', articles: '0', published: '0', published_count: 0 }] },
+  ]
   return {
+    db: {
+      tables: { cost_log: 'cost_log', articles: 'articles' },
+      drizzle: { execute: async () => results.shift() },
+    },
     async find({ collection, where }: { collection: string; where?: unknown }) {
       if (collection === 'articles') return { docs: articles }
-      if (collection === 'cost-log') return { docs: [] }
       if (collection === 'information-gain-runs') {
         const ids = (where as { id?: { in?: number[] } } | undefined)?.id?.in ?? []
         return { docs: runs.filter((run) => ids.includes(run.id)) }

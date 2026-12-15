@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
 import type { AuditSummary } from '@/components/ops/auditTypes'
-import type { InformationGainRunView } from '@/components/ops/articleStatus'
+import type { BoardArticle, InformationGainRunView } from '@/components/ops/articleStatus'
 import { ARTICLE_STATUSES } from '@/lib/articleStatusMeta'
 
 /**
@@ -42,7 +42,8 @@ vi.mock('@/components/ops/briefActions', () => ({
 vi.mock('@/components/ops/boardActions', () => ({ runSelectedArticlesAction: vi.fn() }))
 vi.mock('@/components/ops/auditActions', () => ({ auditDetailsAction: vi.fn() }))
 
-const { PANEL_FOR_STATUS, panelForArticle } = await import('@/components/ops/review')
+const { PANEL_FOR_KEY, panelKeyFor } = await import('@/components/ops/review')
+const { ArticleBody } = await import('@/components/ops/review/ArticleBody')
 const { ArchivedPanel } = await import('@/components/ops/review/panels/ArchivedPanel')
 const { RunNextStagePanel } = await import('@/components/ops/review/panels/RunNextStagePanel')
 const { AuditTrail, groupAuditEvents } = await import('@/components/ops/review/AuditTrail')
@@ -78,7 +79,7 @@ const statusChange = (): AuditSummary =>
   entry({ event: 'status_changed', actorType: 'user', actor: 'editor@test.local' })
 
 it('maps every article status to exactly one panel', () => {
-  for (const status of ARTICLE_STATUSES) expect(PANEL_FOR_STATUS[status]).toBeTypeOf('function')
+  for (const status of ARTICLE_STATUSES) expect(PANEL_FOR_KEY[status]).toBeTypeOf('function')
 })
 
 /**
@@ -173,9 +174,28 @@ it('replaces the status panel with a read-only one when the article is archived'
 
 it('picks the archived panel for every status once the article is archived', () => {
   for (const status of ARTICLE_STATUSES) {
-    expect(panelForArticle({ status, archived: true } as never)).toBe(ArchivedPanel)
-    expect(panelForArticle({ status, archived: false } as never)).toBe(PANEL_FOR_STATUS[status])
+    expect(PANEL_FOR_KEY[panelKeyFor({ status, archived: true })]).toBe(ArchivedPanel)
+    expect(PANEL_FOR_KEY[panelKeyFor({ status, archived: false })]).toBe(PANEL_FOR_KEY[status])
   }
+})
+
+it.each([
+  { archived: true, pipelineMode: 'live' },
+  { archived: false, pipelineMode: 'mock' },
+])('shows a read-only brief in live mode for %o', (state) => {
+  const article = {
+    ...state,
+    status: 'brief_review',
+    brief: { angle: 'Coffee at home', sections: [{ heading: 'Choosing beans' }] },
+  } as BoardArticle
+  const { unmount } = render(
+    React.createElement(ArticleBody, { article, bodyHtml: '', icps: [], mode: 'live' }),
+  )
+  expect(screen.getByText('Coffee at home')).toBeTruthy()
+  expect(screen.getByText('Choosing beans')).toBeTruthy()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+  unmount()
 })
 
 it('groups model calls per run in the audit trail', () => {

@@ -67,6 +67,7 @@ export interface Config {
   };
   blocks: {};
   collections: {
+    'queue-activity': QueueActivity;
     'setup-suggestions': SetupSuggestion;
     users: User;
     media: Media;
@@ -92,6 +93,7 @@ export interface Config {
   };
   collectionsJoins: {};
   collectionsSelect: {
+    'queue-activity': QueueActivitySelect<false> | QueueActivitySelect<true>;
     'setup-suggestions': SetupSuggestionsSelect<false> | SetupSuggestionsSelect<true>;
     users: UsersSelect<false> | UsersSelect<true>;
     media: MediaSelect<false> | MediaSelect<true>;
@@ -176,6 +178,17 @@ export interface UserAuthOperations {
     email: string;
     password: string;
   };
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "queue-activity".
+ */
+export interface QueueActivity {
+  id: number;
+  task: string;
+  queue: string;
+  lastSuccessAt?: string | null;
+  lastFailureAt?: string | null;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -346,6 +359,8 @@ export interface Template {
  */
 export interface Article {
   id: number;
+  keywordKey?: string | null;
+  pipelineMode?: ('mock' | 'live') | null;
   /**
    * Hidden from the article board and skipped by every pipeline run.
    */
@@ -816,6 +831,7 @@ export interface Icp {
  */
 export interface CorpusSnapshot {
   id: number;
+  mode?: ('mock' | 'live') | null;
   keyword: string;
   /**
    * Lower-cased, trimmed keyword used for reuse lookups.
@@ -1418,6 +1434,7 @@ export interface EvidenceSourceCandidate {
  */
 export interface TopicSearch {
   id: number;
+  mode?: ('mock' | 'live') | null;
   relevance?:
     | {
         [k: string]: unknown;
@@ -1476,6 +1493,15 @@ export interface PipelineRun {
   articles?: (number | Article)[] | null;
   configFingerprint: string;
   configSnapshot:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  executionSnapshot?:
     | {
         [k: string]: unknown;
       }
@@ -1655,6 +1681,10 @@ export interface PayloadLockedDocument {
   id: number;
   document?:
     | ({
+        relationTo: 'queue-activity';
+        value: number | QueueActivity;
+      } | null)
+    | ({
         relationTo: 'setup-suggestions';
         value: number | SetupSuggestion;
       } | null)
@@ -1766,6 +1796,16 @@ export interface PayloadMigration {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "queue-activity_select".
+ */
+export interface QueueActivitySelect<T extends boolean = true> {
+  task?: T;
+  queue?: T;
+  lastSuccessAt?: T;
+  lastFailureAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "setup-suggestions_select".
  */
 export interface SetupSuggestionsSelect<T extends boolean = true> {
@@ -1872,6 +1912,8 @@ export interface TemplatesSelect<T extends boolean = true> {
  * via the `definition` "articles_select".
  */
 export interface ArticlesSelect<T extends boolean = true> {
+  keywordKey?: T;
+  pipelineMode?: T;
   archived?: T;
   title?: T;
   slug?: T;
@@ -2285,6 +2327,7 @@ export interface EvidenceSourceCandidatesSelect<T extends boolean = true> {
  * via the `definition` "corpus-snapshots_select".
  */
 export interface CorpusSnapshotsSelect<T extends boolean = true> {
+  mode?: T;
   keyword?: T;
   keywordKey?: T;
   country?: T;
@@ -2332,6 +2375,7 @@ export interface CorpusSnapshotsSelect<T extends boolean = true> {
  * via the `definition` "topic-searches_select".
  */
 export interface TopicSearchesSelect<T extends boolean = true> {
+  mode?: T;
   relevance?: T;
   relevanceFingerprint?: T;
   relevanceModel?: T;
@@ -2409,6 +2453,7 @@ export interface PipelineRunsSelect<T extends boolean = true> {
   articles?: T;
   configFingerprint?: T;
   configSnapshot?: T;
+  executionSnapshot?: T;
   finalStatuses?: T;
   warnings?: T;
   errorSummary?: T;

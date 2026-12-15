@@ -55,11 +55,9 @@ export type CreateTopicsResult =
        */
       researchBlockedReason: string | null
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; existingId?: number }
 
-/** One previous search, for the "pick up where you left off" list. */
-export interface RecentSearch {
-  seed: string
-  fetchedAt: string
-  resultCount: number
+export type TopicSelection = {
+  keywords: string[]
+  icpIdByKeyword?: Record<string, number | null>
 }

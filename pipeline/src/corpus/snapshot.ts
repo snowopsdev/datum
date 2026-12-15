@@ -1,3 +1,5 @@
+import { keywordKey } from '../../../cms/src/lib/keywordKey'
+import { excludeSamples } from '../../../cms/src/lib/runMode'
 /**
  * Builds — or reuses — the corpus snapshot a keyword is scored against: the
  * top-ranking pages' text, the claims extracted from them, our own published
@@ -101,10 +103,7 @@ const CONCURRENCY = 3
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** Trimmed, lower-cased, whitespace-collapsed: the reuse key two spellings share. */
-export function keywordKey(keyword: string): string {
-  return keyword.trim().toLowerCase().replace(/\s+/g, ' ')
-}
+export { keywordKey } from '../../../cms/src/lib/keywordKey'
 
 /** A snapshot's age in days, or null when `capturedAt` is not a date we can read. */
 export function snapshotAgeDays(capturedAt: string, now: Date): number | null {
@@ -247,7 +246,11 @@ export async function getOrBuildSnapshot(
   const { docs: existing } = await ctx.payload.find({
     collection: 'corpus-snapshots',
     where: {
-      and: [{ keywordKey: { equals: key } }, { country: { equals: country } }],
+      and: [
+        { mode: { equals: ctx.mode } },
+        { keywordKey: { equals: key } },
+        { country: { equals: country } },
+      ],
     },
     sort: '-capturedAt',
     limit: REUSE_LOOKBACK,
@@ -307,6 +310,7 @@ export async function getOrBuildSnapshot(
       data: {
         keyword: article.keyword,
         keywordKey: key,
+        mode: ctx.mode,
         country,
         capturedAt: now.toISOString(),
         status: 'empty',
@@ -420,6 +424,7 @@ export async function getOrBuildSnapshot(
     data: {
       keyword: article.keyword,
       keywordKey: key,
+      mode: ctx.mode,
       country,
       capturedAt: now.toISOString(),
       status,
@@ -484,6 +489,7 @@ async function loadInternalCorpus(
         { status: { equals: 'published' } },
         { archived: { not_equals: true } },
         { id: { not_equals: article.id } },
+        ...(ctx.mode === 'live' ? [excludeSamples()] : []),
       ],
     },
     depth: 0,

@@ -20,27 +20,6 @@ async function countSitePages(payload: Payload): Promise<number> {
   return Number(result.rows[0]?.count ?? 0)
 }
 
-async function activeVoiceNameById(
-  payload: Payload,
-  id: number | string | null,
-): Promise<string | null> {
-  if (id === null) return null
-  try {
-    const voice = await payload.findByID({
-      collection: 'brand-voices',
-      select: { name: true },
-      id,
-      depth: 0,
-      overrideAccess: true,
-    })
-    return voice.name ?? null
-  } catch {
-    // An id that no longer resolves is not worth failing the page for: the
-    // row still says a voice is active, which is what readiness decided.
-    return null
-  }
-}
-
 /**
  * Everything the setup hub renders, gathered once.
  *
@@ -72,25 +51,7 @@ export async function loadSetupChecklistData(
   ])
   const { content, governance, mode, ready, tenant } = setup.readiness
 
-  // `loadWorkspaceSetup` already read the active voice and the profile; the
-  // separate reads below are only for a caller's setup that predates both.
-  const [voiceName, fetchedAt] = await Promise.all([
-    setup.activeVoiceName !== undefined
-      ? setup.activeVoiceName
-      : activeVoiceNameById(payload, governance.activeVoiceId),
-    setup.sitePagesFetchedAt !== undefined
-      ? setup.sitePagesFetchedAt
-      : payload
-          .findGlobal({
-            slug: 'workspace-profile',
-            select: { sitePagesFetchedAt: true },
-            depth: 0,
-            overrideAccess: true,
-          })
-          .then(
-            (doc) => (doc as { sitePagesFetchedAt?: string | null }).sitePagesFetchedAt ?? null,
-          ),
-  ])
+  const { activeVoiceName: voiceName, sitePagesFetchedAt: fetchedAt } = setup
 
   return {
     suggestions: suggestions.docs.map(suggestionDTO),

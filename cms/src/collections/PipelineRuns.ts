@@ -52,6 +52,7 @@ export const PipelineRuns: CollectionConfig = {
     },
     { name: 'configFingerprint', type: 'text', required: true, index: true },
     { name: 'configSnapshot', type: 'json', required: true },
+    { name: 'executionSnapshot', type: 'json', admin: { readOnly: true } },
     { name: 'finalStatuses', type: 'json' },
     { name: 'warnings', type: 'json' },
     { name: 'errorSummary', type: 'textarea' },

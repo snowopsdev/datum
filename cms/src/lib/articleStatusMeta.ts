@@ -52,14 +52,6 @@ export type ColumnOwner = 'run' | 'you' | 'done'
 export const PIPELINE_STAGE_NAMES = ['research', 'generate', 'qa', 'informationGain'] as const
 export type PipelineStageName = (typeof PIPELINE_STAGE_NAMES)[number]
 
-/** Board copy for "what happens next" on statuses a run picks up. */
-export const PIPELINE_STAGE_LABEL: Record<PipelineStageName, string> = {
-  research: 'Research',
-  generate: 'Writing the draft',
-  qa: 'QA checks',
-  informationGain: 'Information-gain scoring',
-}
-
 export type StatusMeta = {
   stage: ContentStage
   owner: ColumnOwner
@@ -176,3 +168,10 @@ export const STATUS_META = {
 export type RunnableStatus = {
   [K in ArticleStatus]: (typeof STATUS_META)[K]['pickupStage'] extends null ? never : K
 }[ArticleStatus]
+
+/** Whether a pipeline run can advance this article without a reviewer. */
+export function isRunnableStatus(status: string): status is RunnableStatus {
+  return (
+    Object.hasOwn(STATUS_META, status) && STATUS_META[status as ArticleStatus].pickupStage !== null
+  )
+}
